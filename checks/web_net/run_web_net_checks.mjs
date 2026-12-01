@@ -1535,6 +1535,91 @@ async function sessionS() {
 	} finally { await h.close(); await R.stop(); }
 }
 
+// Session X: extra-slot characters of a mod in the lobby of two Windows games: the lobby names them after their mod (the checks' own test mod "ExtraSlotTestMod" with
+// the extra slots 201 and 202; the real mods of GameBanana need the ESU framework, which is not published there), a friend picks one, the host accepts it, the game starts
+// with the mod active on both computers.
+async function sessionX(relay) {
+	console.log('--- session X: extra-slot characters of a mod in a lobby of two Windows games');
+	const gameDir = path.join(root, 'sonic3air_online_stable_source', 'Oxygen', 'sonic3air');
+	const binDir = path.join(gameDir, 'bin', 'Release_x64');
+	const exe = path.join(binDir, 'Sonic3AIR.exe');
+	const savedata = path.join(gameDir, 'savedata');
+	const marker = path.join(binDir, 'testhooks.enabled');
+	if (!fs.existsSync(exe)) throw new Error('no Windows build');
+	if (fs.existsSync(savedata)) throw new Error(`${savedata} exists already: refusing to touch it`);
+	fs.mkdirSync(savedata);
+	fs.copyFileSync(defaultRomPath(), path.join(savedata, 'Sonic_Knuckles_wSonic3.bin'));
+	fs.writeFileSync(marker, '');
+	// the mods: the co-op mod of this repository first, then the test mod with the extra characters 201 and 202
+	const modsDir = path.join(savedata, 'mods');
+	fs.mkdirSync(modsDir);
+	const names = ['DropInCoop', 'ExtraSlotTestMod'];
+	fs.cpSync(path.join(root, 'DropInCoop'), path.join(modsDir, 'DropInCoop'), { recursive: true });
+	fs.cpSync(path.join(root, 'checks', 'harness', 'ExtraSlotTestMod'), path.join(modsDir, 'ExtraSlotTestMod'), { recursive: true });
+	fs.writeFileSync(path.join(modsDir, 'active-mods.json'), JSON.stringify({ ActiveMods: names, UseLegacyLoading: false }, null, '\t'));
+	const shotDirs = { host: fs.mkdtempSync(path.join(os.tmpdir(), 'xshot_h_')), friend: fs.mkdtempSync(path.join(os.tmpdir(), 'xshot_f_')) };
+	const code = codeForSeed(0x77);
+	const relayAddress = `127.0.0.1:${relay.ports.udpPort}`;
+	const children = [];
+	const start = (env, logName) => {
+		const child = spawn(exe, [], { cwd: gameDir, env: { ...process.env, S3AIR_CHECKS: '1', S3AIR_LOGNAME: logName, S3AIR_RELAY: relayAddress, S3AIR_NO_SERVER: '1', ...env }, stdio: 'ignore' });
+		children.push(child);
+		return child;
+	};
+	const mainLog = (logName) => { try { return fs.readFileSync(path.join(savedata, `logfile${logName}.txt`), 'utf8'); } catch { return ''; } };
+	const onlineLogOf = (logName) => { try { return fs.readFileSync(path.join(process.env.APPDATA ?? '', 'Sonic3AIR', `online_log${logName}.txt`), 'utf8'); } catch { return ''; } };
+	const logFiles = ['_xhost', '_xfriend'].map((n) => path.join(process.env.APPDATA ?? '', 'Sonic3AIR', `online_log${n}.txt`));
+	for (const f of logFiles) fs.rmSync(f, { force: true });
+	const picture = async (who, name) => {
+		const dir = shotDirs[who];
+		fs.rmSync(path.join(dir, `${name}.bmp`), { force: true });
+		fs.writeFileSync(path.join(dir, 'shot.request'), name);
+		const end = Date.now() + 15000;
+		while (Date.now() < end && !fs.existsSync(path.join(dir, `${name}.bmp`))) await sleep(200);
+		await sleep(400);
+		try {
+			const out = path.join(logDir, `web_net_X_${who}_${name}.png`);
+			execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Drawing; $b = [System.Drawing.Bitmap]::FromFile('${path.join(dir, name + '.bmp').replace(/'/g, "''")}'); $s = [Math]::Max(1, [int][Math]::Floor(1200 / $b.Width)); $big = New-Object System.Drawing.Bitmap ($b.Width * $s), ($b.Height * $s); $g = [System.Drawing.Graphics]::FromImage($big); $g.InterpolationMode = 'NearestNeighbor'; $g.PixelOffsetMode = 'Half'; $g.DrawImage($b, 0, 0, ($b.Width * $s), ($b.Height * $s)); $big.Save('${out.replace(/'/g, "''")}', [System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $big.Dispose(); $b.Dispose()`], { stdio: 'ignore' });
+		} catch { /* no picture */ }
+	};
+	try {
+		const host = start({ S3AIR_LOBBY_OPEN: 'hostlan', S3AIR_LOBBY_CODE: code, S3AIR_PLAYER_NAME: 'Hosty', S3AIR_SHOT_DIR: shotDirs.host, S3AIR_LOBBY_AUTOSTART: '25', S3AIR_LOBBY_AUTOGAME: '0x0100' }, '_xhost');
+		const hostUp = await waitFor(() => /Lobby: the extra characters of mods:/.test(mainLog('_xhost')), 90000, 500);
+		const hostLine = (/Lobby: the extra characters of mods:([^\r\n]*)/.exec(mainLog('_xhost')) ?? [])[1] ?? '';
+		check('X1', 'the lobby names the extra characters of an installed mod after that mod (found by their startup functions in its scripts)', /201=TEST EXTRA SLOT CHARACTER/.test(hostLine) && /202=TEST EXTRA SLOT CHARACTER/.test(hostLine), hostLine || 'no line');
+		check('X1b', 'a mod without an icon of its own shows no picture for its characters (the card shows a plain "+")', !/\(icon\)/.test(hostLine), hostLine);
+		const friend = start({ S3AIR_LOBBY_OPEN: 'join', S3AIR_LOBBY_CODE: code, S3AIR_PLAYER_NAME: 'Friendy', S3AIR_CHARACTER: 'extra201', S3AIR_SHOT_DIR: shotDirs.friend, S3AIR_LOBBY_AUTOREADY: '1' }, '_xfriend');
+		const joined = await waitFor(() => /player slot 2|a friend proved the code/.test(mainLog('_xhost') + onlineLogOf('_xhost')), 90000, 500);
+		await sleep(5000);
+		await picture('host', 'room');
+		await picture('friend', 'room');
+		const hostLog = mainLog('_xhost');
+		const accepted = /accepted|picked|character of player 2|player 2.*MODERN|extra ?35/i.test(hostLog + onlineLogOf('_xhost'));
+		check('X2', 'a friend joins and picks the extra character 201 of the mod: the host accepts the pick', !!joined && accepted, `${joined ? 'joined' : 'not joined'} | ${(hostLog.split('\n').filter((l) => /character|extra/i.test(l)).slice(-4).join(' | ')) || 'no character lines'}`);
+		const started = await waitFor(() => /game state loaded|client loaded the game state|Lobby: \(test\) the host starts the level/.test(mainLog('_xhost') + mainLog('_xfriend') + onlineLogOf('_xfriend')), 90000, 500);
+		// (two games and the pictures on one computer run slower than 60 frames a second: wait until both are well past the start instead of for a fixed time)
+		await waitFor(() => { const h = parseOnlineLog(onlineLogOf('_xhost')).at(-1), f = parseOnlineLog(onlineLogOf('_xfriend')).at(-1); return h && f && h.frame > 700 && f.frame > 700; }, 90000, 1000);
+		const rowsHost = parseOnlineLog(onlineLogOf('_xhost')), rowsFriend = parseOnlineLog(onlineLogOf('_xfriend'));
+		const hostSync = syncOk(rowsHost, 'host'), friendSync = syncOk(rowsFriend, 'friend');
+		const errors = (mainLog('_xhost') + mainLog('_xfriend')).split('\n').filter((l) => /error|exception|assert|crash/i.test(l) && !/error ?= ?0|Errors: 0|no error/i.test(l)).slice(0, 4);
+		check('X3', 'the game starts with the mod active on both computers and both stay in sync for a few seconds (no desync, the two games alive)', !!started && children.every((c) => c.exitCode === null) && hostSync.ok && friendSync.ok, `${started ? 'started' : 'no start'} | host: ${hostSync.why}; friend: ${friendSync.why} | ${errors.join(' || ') || 'no error lines'}`);
+		await picture('host', 'game');
+		await picture('friend', 'game');
+		void host; void friend;
+	} finally {
+		for (const c of children) { try { execFileSync('taskkill', ['/PID', String(c.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* gone */ } }
+		await sleep(1500);
+		for (const [n, f] of [['_xhost', 0], ['_xfriend', 1]]) {
+			try { fs.copyFileSync(path.join(savedata, `logfile${n}.txt`), path.join(logDir, `web_net_native${n}_logfile.txt`)); } catch { /* no log */ }
+			try { fs.copyFileSync(logFiles[f], path.join(logDir, `web_net_native${n}_online.txt`)); } catch { /* no log */ }
+			fs.rmSync(logFiles[f], { force: true });
+		}
+		fs.rmSync(marker, { force: true });
+		for (const d of Object.values(shotDirs)) fs.rmSync(d, { recursive: true, force: true });
+		for (let i = 0; i < 10; ++i) { try { fs.rmSync(savedata, { recursive: true, force: true }); break; } catch { await sleep(500); } }
+	}
+}
+
 // Session WM: the Windows game loads the remastered music that its package brings as data/audioremaster.pak (the in-game updater refuses large .bin files)
 async function sessionWM() {
 	console.log('--- session WM: the Windows game loads the bundled remastered music (data/audioremaster.pak)');
@@ -2007,6 +2092,9 @@ try {
 	if (only.includes('S')) await sessionS();
 	if (only.includes("N")) {
 		if (withNative) await sessionN(relay); else console.log('--- session N skipped (add --native to run it)');
+	}
+	if (only.includes('X')) {
+		if (withNative) await sessionX(relay); else console.log('--- session X skipped (add --native to run it)');
 	}
 	if (only.includes('N') || only.includes('WM')) {
 		if (withNative) await sessionWM(); else console.log('--- session WM skipped (add --native to run it)');

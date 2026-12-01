@@ -21,6 +21,11 @@
 #include "oxygen/application/Application.h"
 #include "oxygen/application/Configuration.h"
 #include "oxygen/application/input/InputManager.h"
+#include "oxygen/application/modding/ModManager.h"
+#include "oxygen/helper/FileHelper.h"
+
+#include <filesystem>
+#include <fstream>
 #include "oxygen/network/netplay/NetplayManager.h"
 #include "oxygen/network/netplay/NetplayHost.h"
 #include "oxygen/network/netplay/NetplayClient.h"
@@ -202,6 +207,7 @@ void LobbyMenu::onFadeIn()
 			mLobbyMaxPlayers = clamp(atoi(testMax), 2, 4);
 	}
 
+	refreshExtraCharacters();
 	chooseScreen();
 	AudioOut::instance().setMenuMusic(0x2f);
 
@@ -1153,7 +1159,7 @@ void LobbyMenu::updateEntryTexts()
 	if (GameMenuEntry* entry = mMenuEntries.getEntryByData(CHARACTER))
 	{
 		const uint16 mine = getMyCharacter();
-		const std::string name = (mine == NetplayLobby::CHARACTER_NONE) ? std::string("...") : ((mine == NetplayLobby::CHARACTER_MENU) ? std::string("CHOOSE IN GAME") : NetplayLobby::getCharacterName(mine));
+		const std::string name = (mine == NetplayLobby::CHARACTER_NONE) ? std::string("...") : ((mine == NetplayLobby::CHARACTER_MENU) ? std::string("CHOOSE IN GAME") : getCharacterDisplayName(mine));
 		entry->mText = "CHARACTER: " + name + (areCharactersLocked() ? " (FIXED)" : "");
 	}
 	if (GameMenuEntry* entry = mMenuEntries.getEntryByData(EDIT_NAME))
@@ -1620,7 +1626,7 @@ void LobbyMenu::update(float timeElapsed)
 	// The host changed this player's character because it was not possible (or not installed any more): say so for a few seconds
 	if (nullptr != manager.getNetplayClient() && manager.getNetplayClient()->takeCharacterNotice())
 	{
-		mCharacterNoticeText = "Your character is not available. Now: " + NetplayLobby::getCharacterName(getMyCharacter());
+		mCharacterNoticeText = "Your character is not available. Now: " + getCharacterDisplayName(getMyCharacter());
 		mCharacterNoticeSeconds = 6.0f;
 	}
 	if (nullptr != manager.getNetplayHost())
@@ -1628,7 +1634,7 @@ void LobbyMenu::update(float timeElapsed)
 		const bool hostNotice = manager.getNetplayHost()->hasCharacterNotice(0);
 		if (hostNotice && !mHostCharacterNoticeSeen)
 		{
-			mCharacterNoticeText = "Your character is not available any more. Now: " + NetplayLobby::getCharacterName(getMyCharacter());
+			mCharacterNoticeText = "Your character is not available any more. Now: " + getCharacterDisplayName(getMyCharacter());
 			mCharacterNoticeSeconds = 6.0f;
 		}
 		mHostCharacterNoticeSeen = hostNotice;
@@ -2135,6 +2141,135 @@ namespace
 			begin = end + 1;
 		}
 	}
+}
+
+// The mod that provides the extra character of slot N is the one whose scripts hold the function "ExtraChar.startup_charN" (the framework asks for exactly that function,
+// see NetplayManager::getAvailableCharacters). Where it is kept differs: Extra Slots Unlimited mods use "scripts/charscripts/charN.lemon", others one script file. So the
+// scripts of every active mod are searched once (a mod with higher priority wins). Its name and icon describe the character in the lobby. Done when the lobby opens
+// and when the list changes.
+namespace
+{
+	// The extra slots whose startup function is named in the scripts of this mod
+	void findExtraSlotsOfMod(const Mod& mod, std::vector<int>& outSlots)
+	{
+		std::error_code error;
+		const std::filesystem::path scripts = std::filesystem::path(mod.mFullPath) / L"scripts";
+		if (!std::filesystem::is_directory(scripts, error))
+			return;
+		static const std::string NEEDLE = "ExtraChar.startup_char";
+		for (std::filesystem::recursive_directory_iterator it(scripts, std::filesystem::directory_options::skip_permission_denied, error), end; !error && it != end; it.increment(error))
+		{
+			std::error_code fileError;
+			if (!it->is_regular_file(fileError) || it->path().extension() != L".lemon")
+				continue;
+			const uintmax_t size = it->file_size(fileError);
+			if (fileError || size == 0 || size > 8u * 1024 * 1024)
+				continue;
+			std::ifstream stream(it->path(), std::ios::binary);
+			if (!stream.good())
+				continue;
+			const std::string text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+			for (size_t at = text.find(NEEDLE); at != std::string::npos; at = text.find(NEEDLE, at + NEEDLE.size()))
+			{
+				size_t digits = at + NEEDLE.size();
+				int slot = 0;
+				int count = 0;
+				while (digits < text.size() && text[digits] >= '0' && text[digits] <= '9' && count < 4)
+				{
+					slot = slot * 10 + (text[digits] - '0');
+					++digits;
+					++count;
+				}
+				if (count > 0 && slot >= 1 && slot <= 255)
+					outSlots.push_back(slot);
+			}
+		}
+	}
+}
+
+void LobbyMenu::refreshExtraCharacters()
+{
+	const std::vector<int> slots = netplay().getAvailableCharacters().getExtraSlots();
+	if (slots == mExtraCharactersFor && !mExtraCharacters.empty() == !slots.empty())
+		return;
+	mExtraCharactersFor = slots;
+	mExtraCharacters.clear();
+	const std::vector<Mod*>& mods = ModManager::instance().getActiveMods();
+	std::map<uint64, int> iconCount;
+	std::map<int, const Mod*> providers;		// by extra slot; the mods run from the lowest to the highest priority, so a later one wins
+	for (const Mod* mod : mods)
+	{
+		std::vector<int> found;
+		findExtraSlotsOfMod(*mod, found);
+		for (const int slot : found)
+			providers[slot] = mod;
+	}
+	for (const int slot : slots)
+	{
+		ExtraCharacterInfo& info = mExtraCharacters[slot];
+		for (int once = 0; once < 1; ++once)
+		{
+			const auto provider = providers.find(slot);
+			if (provider == providers.end())
+				break;
+			const Mod& mod = *provider->second;
+
+			// "Extra Slot Modern Sonic" is shown as "MODERN SONIC"
+			std::string name = mod.mDisplayName;
+			for (const char* prefix : { "extra slot ", "extra character slot ", "extra character " })
+			{
+				const size_t length = strlen(prefix);
+				bool matches = (name.size() > length);
+				for (size_t k = 0; matches && k < length; ++k)
+					matches = (tolower((unsigned char)name[k]) == (unsigned char)prefix[k]);		// (portable: _strnicmp exists only with MSVC)
+				if (matches)
+				{
+					name = name.substr(length);
+					break;
+				}
+			}
+			for (char& c : name)
+				c = (char)toupper((unsigned char)c);
+			info.mName = name;
+
+			Bitmap icon;
+			FileHelper::loadBitmap(icon, mod.mFullPath + L"icon-64px.png", false);
+			if (icon.empty())
+				FileHelper::loadBitmap(icon, mod.mFullPath + L"icon.png", false);
+			if (!icon.empty())
+			{
+				info.mIcon.accessBitmap().rescale(icon, 64, 64);
+				info.mIcon.bitmapUpdated();
+				uint64 hash = 1469598103934665603ull;		// (FNV-1a over the pixels: two characters with the same icon would show the same picture)
+				const uint32* data = info.mIcon.accessBitmap().getData();
+				for (int i = 0; i < info.mIcon.accessBitmap().getPixelCount(); ++i)
+					hash = (hash ^ data[i]) * 1099511628211ull;
+				info.mIconHash = hash;
+				++iconCount[hash];
+			}
+			break;
+		}
+	}
+	for (auto& entry : mExtraCharacters)
+		entry.second.mShowIcon = (entry.second.mIconHash != 0 && iconCount[entry.second.mIconHash] == 1);
+	RMX_LOG_INFO("Lobby: the extra characters of mods:" << [&]() { std::string text; for (const auto& entry : mExtraCharacters) text += " " + std::to_string(entry.first) + "=" + (entry.second.mName.empty() ? std::string("(no mod found)") : entry.second.mName) + (entry.second.mShowIcon ? " (icon)" : ""); return text.empty() ? std::string(" none") : text; }());		// (the automated checks read this)
+}
+
+const LobbyMenu::ExtraCharacterInfo* LobbyMenu::getExtraCharacterInfo(uint16 character) const
+{
+	if (!NetplayLobby::isExtraCharacter(character))
+		return nullptr;
+	const auto it = mExtraCharacters.find(NetplayLobby::extraSlotOf(character));
+	return (it == mExtraCharacters.end()) ? nullptr : &it->second;
+}
+
+// The name of a character in the lobby: ANY, the three stock ones, an extra character by the name of its mod (or the built-in name)
+std::string LobbyMenu::getCharacterDisplayName(uint16 character) const
+{
+	const ExtraCharacterInfo* info = getExtraCharacterInfo(character);
+	if (nullptr != info && !info->mName.empty())
+		return info->mName;
+	return NetplayLobby::getCharacterLabel(character);
 }
 
 bool LobbyMenu::isEntryEnabled(uint32 data) const
@@ -2805,46 +2940,67 @@ void LobbyMenu::renderRoom(Drawer& drawer, int anchorX, float alpha)
 			bool connected = false;
 			getSlotStates(states, connected);
 			const int mySlot = getMySlot();
+			refreshExtraCharacters();
+			// Four cards (2 x 2), each with the picture of the character at its full size (40 x 40), the name, the character and READY / the ping
 			for (int slot = 0; slot < 4; ++slot)
 			{
-				const int y = 66 + slot * 20;
-				const int px = panelX + 6;
+				const int cardX = panelX + 3 + (slot % 2) * 126;
+				const int cardY = 64 + (slot / 2) * 45;
+				const int textX = cardX + 46;
+				drawer.drawRect(Recti(cardX, cardY, 124, 43), Color(0.0f, 0.0f, 0.0f, ((states[slot] != 0) ? 0.30f : 0.12f) * alpha));
 				if (states[slot] == 0)
 				{
-					drawer.printText(global::mOxyfontRegular, Recti(px + 22, y + 3, 0, 10), connected ? "Open" : "...", 4, dark);
+					drawer.printText(global::mOxyfontRegular, Recti(cardX + 62, cardY + 16, 0, 10), connected ? "Open" : "...", 5, dark);
 					continue;
 				}
 				const uint16 character = getCharacterOfSlot(slot);
 				const uint64 spriteKey = getCharacterSpriteKey(character);
+				const ExtraCharacterInfo* extra = getExtraCharacterInfo(character);
 				if (spriteKey != 0)
-					drawer.drawSprite(Vec2i(px + 8, y + 8), spriteKey, Color(1.0f, 1.0f, 1.0f, alpha), Vec2f(0.4f, 0.4f));
-				std::string name = getPlayerNameOfSlot(slot);
-				if (name.empty())
-					name = "Player " + std::to_string(slot + 1);
-				drawer.printText(global::mOxyfontRegular, Recti(px + 22, y, 0, 10), fitText(global::mOxyfontRegular, name, 112), 4, (slot == mySlot) ? yellow : white);
-				if (character != NetplayLobby::CHARACTER_NONE)
-					drawer.printText(global::mOxyfontTiny, Recti(px + 22, y + 10, 0, 10), NetplayLobby::getCharacterLabel(character), 4, grey);
-
-				if (slot == 0)
 				{
-					drawer.printText(global::mOxyfontSmall, Recti(px + 240, y, 0, 10), "HOST", 6, white);
+					drawer.drawSprite(Vec2i(cardX + 22, cardY + 22), spriteKey, Color(1.0f, 1.0f, 1.0f, alpha));
+				}
+				else if (nullptr != extra && extra->mShowIcon)
+				{
+					drawer.drawRect(Recti(cardX + 3, cardY + 3, 38, 38), const_cast<DrawerTexture&>(extra->mIcon), Color(1.0f, 1.0f, 1.0f, alpha));
 				}
 				else
 				{
-					// Ping (round trip, as measured by the host)
-					const int ping = getPingOfSlot(slot);
-					if (states[slot] >= 2)
-					{
-						const Color pingColor = (ping < 0) ? grey : (NetplayLobby::isHighPing(ping) ? red : ((ping > 80) ? yellow : green));
-						drawer.printText(global::mOxyfontSmall, Recti(px + 176, y, 0, 10), (ping >= 0) ? (std::to_string(ping) + " ms") : std::string("... ms"), 6, pingColor);
-					}
+					// A character without a picture (any, chosen in the game's own menu; an extra character whose mod has no icon of its own)
+					drawer.drawRect(Recti(cardX + 3, cardY + 3, 38, 38), Color(1.0f, 1.0f, 1.0f, 0.10f * alpha));
+					drawer.printText(global::mOxyfontRegular, Recti(cardX + 22, cardY + 15, 0, 10), (character == NetplayLobby::CHARACTER_MENU) ? "?" : "+", 5, Color(1.0f, 1.0f, 1.0f, 0.7f * alpha));
+				}
+				std::string name = getPlayerNameOfSlot(slot);
+				if (name.empty())
+					name = "Player " + std::to_string(slot + 1);
+				// The ping (measured by the host) is on the right of the name
+				const int ping = (slot != 0 && states[slot] >= 2) ? getPingOfSlot(slot) : -2;
+				std::string pingText;
+				Color pingColor = grey;
+				if (slot != 0 && states[slot] >= 2)
+				{
+					pingText = (ping >= 0) ? (std::to_string(ping) + " ms") : std::string("... ms");
+					pingColor = (ping < 0) ? grey : (NetplayLobby::isHighPing(ping) ? red : ((ping > 80) ? yellow : green));
+				}
+				const int pingWidth = pingText.empty() ? 0 : (global::mOxyfontTiny.getWidth(pingText) + 4);
+				drawer.printText(global::mOxyfontSmall, Recti(textX, cardY + 3, 0, 10), fitText(global::mOxyfontSmall, name, 76 - pingWidth), 4, (slot == mySlot) ? yellow : white);
+				if (!pingText.empty())
+					drawer.printText(global::mOxyfontTiny, Recti(cardX + 121, cardY + 5, 0, 10), pingText, 6, pingColor);
+				if (character != NetplayLobby::CHARACTER_NONE)
+					drawer.printText(global::mOxyfontTiny, Recti(textX, cardY + 17, 0, 10), fitText(global::mOxyfontTiny, getCharacterDisplayName(character), 76), 4, grey);
+				if (slot == 0)
+				{
+					drawer.printText(global::mOxyfontSmall, Recti(textX, cardY + 29, 0, 10), "HOST", 4, white);
+				}
+				else
+				{
 					const bool ready = (states[slot] == 3);
-					drawer.printText(global::mOxyfontSmall, Recti(px + 240, y, 0, 10), ready ? "READY" : "NOT READY", 6, ready ? green : orange);
+					drawer.printText(global::mOxyfontSmall, Recti(textX, cardY + 29, 0, 10), ready ? "READY" : "NOT READY", 4, ready ? green : orange);
 				}
 			}
 
 			// The chat, below the players
-			drawer.drawRect(Recti(panelX + 4, 147, 246, 1), Color(1.0f, 1.0f, 1.0f, 0.15f * alpha));
+			drawer.drawRect(Recti(panelX + 4, 155, 246, 1), Color(1.0f, 1.0f, 1.0f, 0.15f * alpha));
 			std::vector<std::pair<int, std::string>> lines;
 			if (nullptr != host)
 			{
@@ -2857,9 +3013,9 @@ void LobbyMenu::renderRoom(Drawer& drawer, int anchorX, float alpha)
 					lines.emplace_back(line.mSlot, line.mText);
 			}
 			if (lines.empty())
-				drawer.printText(global::mOxyfontSmall, Recti(panelX + 8, 151, 0, 10), "No messages yet. Use CHAT to say hello.", 4, dark);
-			const size_t first = (lines.size() > 4) ? (lines.size() - 4) : 0;
-			int chatY = 151;
+				drawer.printText(global::mOxyfontSmall, Recti(panelX + 8, 160, 0, 10), "No messages yet. Use CHAT to say hello.", 4, dark);
+			const size_t first = (lines.size() > 3) ? (lines.size() - 3) : 0;
+			int chatY = 158;
 			for (size_t i = first; i < lines.size(); ++i)
 			{
 				const std::string who = shorten(getPlayerNameOfSlot(lines[i].first).empty() ? ("Player " + std::to_string(lines[i].first + 1)) : getPlayerNameOfSlot(lines[i].first), 10);

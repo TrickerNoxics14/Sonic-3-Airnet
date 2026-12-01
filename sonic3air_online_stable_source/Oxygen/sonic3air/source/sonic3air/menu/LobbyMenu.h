@@ -13,6 +13,9 @@
 #include "oxygen_netcore/network/DirectoryProtocol.h"
 #include "oxygen/application/input/InputManager.h"
 #include "sonic3air/menu/helper/GameMenuControlsDisplay.h"
+#include "oxygen/drawing/DrawerTexture.h"
+
+#include <map>
 
 class MenuBackground;
 
@@ -123,6 +126,17 @@ private:
 	void changeCharacter(int step);
 	std::string getServerStatusLine(uint32& outColorKind) const;
 	std::string getNoServerMessage() const;
+	// The extra characters of installed mods (Extra Slots Unlimited and the mods built on it): the name and the picture come from the mod that provides the character
+	struct ExtraCharacterInfo
+	{
+		std::string mName;			// From the mod, in capital letters like the rest of the lobby ("MODERN SONIC"); empty: no mod found, the built-in name is used
+		DrawerTexture mIcon;
+		uint64 mIconHash = 0;
+		bool mShowIcon = false;		// The mod has an icon, and no other extra character in the lobby has the same (several characters of one author share one)
+	};
+	void refreshExtraCharacters();
+	const ExtraCharacterInfo* getExtraCharacterInfo(uint16 character) const;
+	std::string getCharacterDisplayName(uint16 character) const;
 	bool isRoomScreen() const;
 	bool isEntryEnabled(uint32 data) const;
 	void drawHeader(Drawer& drawer, int anchorX, float alpha, const std::string& title, const std::string& rightText);
@@ -148,6 +162,8 @@ private:
 	bool mWasWaking = false;			// Browser build: the lobby server did not answer and is being retried (it may be asleep), as of the last frame
 	size_t mLoggedCodeDigits = 0;		// What the log says about the code screen (the automated checks read it)
 	std::string mLoggedSelection;		// What the log says about the selected entry, "screen|label" (the automated checks pick entries by label)
+	std::map<int, ExtraCharacterInfo> mExtraCharacters;		// By extra slot
+	std::vector<int> mExtraCharactersFor;						// The list of extra slots that mExtraCharacters was made for
 	std::string mLoggedHeaderCode;		// What the log says about the code at the top of the lobby: "short", "long" or "none"
 	std::string mLoggedLayout;			// What the log says about where the text of the screen ends (the checks read it)
 	bool mKickAvailable = false;		// The host's OPTIONS screen shows KICK (somebody is there to be kicked)

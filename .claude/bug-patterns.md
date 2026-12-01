@@ -812,3 +812,17 @@ stored searches to catch new copies early. Keep entries short; edit freely.
 - Search: `powershell -File checks\web_leak_guard.ps1 -Dir web_build`
 - Siblings: web_leak_guard.ps1 Get-KnownPublicParts fixed (only parts that together are byte for byte the official file (SHA-256 pinned in get_remastered_music.ps1) skip the generic address search; the builder's own address and R1-R9 still apply) · release zip scan of the upscaler shaders' licence addresses not a bug (real third-party addresses, already known)
 - Guard: self test: a fake part with the wrong hash is still caught by R4 and R1 (45 fixtures)
+
+## 2026-12-02 · assumed-one-extra-slot-framework · cpp
+- Seed: LobbyMenu extra characters: only the ESU interface (ExtraChar.startup_charN, global.xtrachar) is detected; the test with the Modern Trio (needs ESU) and the framework found on GameBanana (Extra Character Slots v6.2 = Slot1Char(), Extra Character Framework = ExChar_num) gave a script compile error dialog and no characters
+- Broken assumption: one framework defines how extra characters are declared; the mod pages and a downloaded framework file are enough to run a real mod
+- Search: `grep -rn 'ExtraChar.startup_char' sonic3air_online_stable_source/Oxygen/oxygenengine/source/oxygen/network/netplay`
+- Siblings: NetplayManager::getAvailableCharacters detection not a bug (by design: only ESU-style characters are supported; ECS (Slot1Char) and ECF (ExChar_num) are different interfaces) · checks/harness/ExtraSlotTestMod not a bug (the repo's own ESU-style test mod (slots 201 and 202) is the real test; the third-party mods are not runnable here)
+- Guard: web_net session X (two Windows games, the test mod: names after the mod, pick accepted, game starts in sync)
+
+## 2026-12-02 · msvc-only-api · cpp
+- Seed: LobbyMenu.cpp refreshExtraCharacters: _strnicmp does not exist in the emscripten build (recurrence of the logged class)
+- Broken assumption: a function that the Windows compiler offers exists everywhere
+- Search: `grep -rn '_strnicmp\|_stricmp\|_wcsicmp' sonic3air_online_stable_source/Oxygen/sonic3air/source`
+- Siblings: LobbyMenu.cpp fixed (portable tolower loop)
+- Guard: the web build compiles the same menu code (build_web.ps1 is part of every release gate)
