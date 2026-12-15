@@ -6,12 +6,14 @@
   -PackExe    a Windows build of this fork (Sonic3AIR.exe). Its "-pack" option creates the data packages, and one short start
               creates the compiled script file. Default: the Release_x64 build inside the source tree.
   -Jobs       parallel compile jobs (default 4; more can run out of memory in clang)
+  -Version    AirNet release version shown in the game. Defaults to the nearest release tag.
 #>
 param(
 	[Parameter(Mandatory = $true)][string]$EmsdkDir,
 	[string]$OutDir,
 	[string]$PackExe,
-	[int]$Jobs = 4
+	[int]$Jobs = 4,
+	[string]$Version
 )
 $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $false
@@ -21,6 +23,11 @@ $cmakeSrc = Join-Path $oxy "sonic3air\build\_emscripten"
 if (-not $OutDir) { $OutDir = Join-Path $root "web_build" }
 if (-not $PackExe) { $PackExe = Join-Path $oxy "sonic3air\bin\Release_x64\Sonic3AIR.exe" }
 $work = Join-Path $root "web_work"
+if (-not $Version) {
+	$Version = (& git -C $root describe --tags --abbrev=0 --match 'v[0-9]*')
+}
+if ($Version -notmatch '^v?(\d+\.\d+\.\d+)$') { throw 'Pass -Version with an AirNet release number such as 1.3.5.' }
+$Version = $Matches[1]
 if (-not (Test-Path (Join-Path $EmsdkDir "emsdk_env.ps1"))) { throw "Not an emsdk folder: $EmsdkDir" }
 if (-not (Test-Path $PackExe)) { throw "Windows build for packing not found: $PackExe (build the Windows game first, or pass -PackExe)" }
 
@@ -37,7 +44,7 @@ $sw = [Diagnostics.Stopwatch]::StartNew()
 
 # 1. compile and link (wasm + js)
 Push-Location (Join-Path $work "cmake")
-emcmake cmake -G Ninja -DCMAKE_BUILD_TYPE=Release "-DWEB_OUTPUT_DIR=$OutDir" "-DWEB_SOURCE_PREFIX_MAP=$($root.Replace('\','/'))" $cmakeSrc
+emcmake cmake -G Ninja -DCMAKE_BUILD_TYPE=Release "-DAIRNET_WEB_VERSION=$Version" "-DWEB_OUTPUT_DIR=$OutDir" "-DWEB_SOURCE_PREFIX_MAP=$($root.Replace('\','/'))" $cmakeSrc
 if ($LASTEXITCODE -ne 0) { throw "cmake configure failed" }
 # The Windows clang / wasm-opt binaries of the SDK sometimes crash at random (out of memory / access violation) on this kind of machine: re-running ninja continues where it stopped
 $ok = $false

@@ -1381,10 +1381,28 @@ void SelfUpdater::joinWorker() {}
 #else
 
 SelfUpdater& SelfUpdater::instance()  { static SelfUpdater instance; return instance; }
-SelfUpdater::SelfUpdater()  { mState = (int)State::DISABLED; mMessage = "Updates are only available on Windows. In the browser version, reload the page to get the newest version."; }
+SelfUpdater::SelfUpdater()
+{
+	mState = (int)State::DISABLED;
+#if defined(PLATFORM_WEB)
+	mMessage = "Reload this page to get the latest web build.";
+#if defined(AIRNET_WEB_VERSION)
+	mCurrentVersionText = AIRNET_WEB_VERSION;
+#endif
+#else
+	mMessage = "Automatic updates are unavailable on this platform.";
+#endif
+}
 SelfUpdater::~SelfUpdater() {}
 void SelfUpdater::update() {}
-SelfUpdater::Snapshot SelfUpdater::getSnapshot()  { Snapshot s; s.mState = State::DISABLED; s.mMessage = mMessage; return s; }
+SelfUpdater::Snapshot SelfUpdater::getSnapshot()
+{
+	Snapshot snapshot;
+	snapshot.mState = State::DISABLED;
+	snapshot.mCurrentVersion = mCurrentVersionText;
+	snapshot.mMessage = mMessage;
+	return snapshot;
+}
 void SelfUpdater::onMenuButton() {}
 const char* SelfUpdater::getButtonText()  { return "Updates are not available"; }
 void SelfUpdater::startCheck() {}

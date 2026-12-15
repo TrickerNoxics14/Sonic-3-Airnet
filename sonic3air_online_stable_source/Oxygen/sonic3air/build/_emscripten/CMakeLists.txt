@@ -182,6 +182,12 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${WEB_OUTPUT_DIR}")
 add_executable(Sonic3AIR ${SONIC3AIR_SOURCES})
 
 target_compile_definitions(Sonic3AIR PUBLIC ENDUSER)
+if(DEFINED AIRNET_WEB_VERSION)
+	if(NOT AIRNET_WEB_VERSION MATCHES "^[0-9]+[.][0-9]+[.][0-9]+$")
+		message(FATAL_ERROR "AIRNET_WEB_VERSION must be a numeric major.minor.patch version")
+	endif()
+	target_compile_definitions(Sonic3AIR PRIVATE AIRNET_WEB_VERSION="${AIRNET_WEB_VERSION}")
+endif()
 
 #target_link_libraries(Sonic3AIR SDL2)
 target_link_libraries(Sonic3AIR oxygen_enduser)
