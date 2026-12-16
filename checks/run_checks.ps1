@@ -1,4 +1,4 @@
-# Automated checks for Sonic 3 A.I.R. Drop-In Co-op (split screen and online play).
+# Automated checks for Sonic 3 A.I.R. Drop-In Co-op (co-op scripts and online play).
 # The list of checks and what each one proves is in checks\CHECKLIST.md.
 #
 #   checks\run_checks.bat                 everything (uses the current build and package)
@@ -63,7 +63,7 @@ $recoveryPath = Join-Path $checksDir '.run-recovery.json'
 $testHooksMarker = Join-Path $bin 'testhooks.enabled'
 $gameExitCode = 0
 # Online stages that only make sense on the stable online fork (U, the unzipped package, is engine independent and stays in this run).
-$onlineStageIds = @('D', 'E', 'M', 'N', 'R', 'L', 'S', 'X', 'W', 'Y', 'K', 'J')
+$onlineStageIds = @('D', 'E', 'M', 'N', 'R', 'L', 'S', 'X', 'W', 'Y', 'K', 'J', 'I')
 $delegatedOnlineStages = @()
 $delegatedOnlineWanted = @()
 if (-not $EngineRoot -and -not $Quick) {
@@ -125,19 +125,27 @@ function Wait-Until([scriptblock]$condition, [int]$seconds)
 function Start-GameProcess([hashtable]$variables)
 {
 	$variables['S3AIR_CHECKS'] = '1'
-	foreach ($key in $variables.Keys)
-	{
-		[Environment]::SetEnvironmentVariable($key, [string]$variables[$key], "Process")
-	}
+	return Start-CheckProcess $exe $game $variables
+}
+
+function Start-CheckProcess([string]$executable, [string]$workingDirectory, [hashtable]$variables)
+{
+	$previous = @{}
 	try
-	{
-		$process = Start-Process -FilePath $exe -WorkingDirectory $game -PassThru
-	}
-	finally
 	{
 		foreach ($key in $variables.Keys)
 		{
-			[Environment]::SetEnvironmentVariable($key, $null, "Process")
+			$previous[$key] = Get-Item -LiteralPath "Env:$key" -ErrorAction SilentlyContinue
+			Set-Item -LiteralPath "Env:$key" -Value ([string]$variables[$key])
+		}
+		$process = Start-Process -FilePath $executable -WorkingDirectory $workingDirectory -PassThru
+	}
+	finally
+	{
+		foreach ($key in $previous.Keys)
+		{
+			if ($null -eq $previous[$key]) { Remove-Item -LiteralPath "Env:$key" -ErrorAction SilentlyContinue }
+			else { Set-Item -LiteralPath "Env:$key" -Value $previous[$key].Value }
 		}
 	}
 	[void]$startedProcesses.Add($process)
@@ -323,37 +331,6 @@ function Save-GameScreenshot([System.Diagnostics.Process]$process, [string]$path
 	$graphics.Dispose()
 	$bitmap.Dispose()
 	return $true
-}
-
-function Get-QuadCaptureStats([string]$path)
-{
-	if (-not (Test-Path $path)) { return $null }
-	$bitmap = [System.Drawing.Bitmap]::FromFile($path)
-	try
-	{
-		$halfWidth = [int]($bitmap.Width / 2)
-		$halfHeight = [int]($bitmap.Height / 2)
-		$counts = @()
-		for ($view = 0; $view -lt 4; ++$view)
-		{
-			$x0 = ($view % 2) * $halfWidth
-			$y0 = [int]([math]::Floor($view / 2)) * $halfHeight
-			$yStart = $y0 + $(if ($view -lt 2) { [math]::Min(24, $halfHeight / 3) } else { 0 })
-			$yEnd = $y0 + $halfHeight - $(if ($view -ge 2) { [math]::Min(12, $halfHeight / 6) } else { 0 })
-			$count = 0
-			for ($y = $yStart; $y -lt $yEnd; $y += 2)
-			{
-				for ($x = $x0; $x -lt ($x0 + $halfWidth); $x += 2)
-				{
-					$pixel = $bitmap.GetPixel($x, $y)
-					if (($pixel.R + $pixel.G + $pixel.B) -gt 100) { ++$count }
-				}
-			}
-			$counts += $count
-		}
-		return [pscustomobject]@{ Width=$bitmap.Width; Height=$bitmap.Height; Quadrants=$counts }
-	}
-	finally { $bitmap.Dispose() }
 }
 
 function Wants([string]$stage)
@@ -722,11 +699,8 @@ try
 
 				function Start-LobbyInstance([hashtable]$vars)
 				{
-					foreach ($key in $vars.Keys) { [Environment]::SetEnvironmentVariable($key, [string]$vars[$key], "Process") }
-					try { $proc = Start-Process -FilePath $exe -WorkingDirectory $lobbyExe.DirectoryName -PassThru }		# The engine file that is allowed through the firewall, with the unzipped package's data
-					finally { foreach ($key in $vars.Keys) { [Environment]::SetEnvironmentVariable($key, $null, "Process") } }
-					[void]$startedProcesses.Add($proc)
-					return $proc
+					# Use the engine allowed through the firewall, with the unzipped package's data.
+					return Start-CheckProcess $exe $lobbyExe.DirectoryName $vars
 				}
 				Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class LobbyWin { [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r); [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int hgt, bool repaint); [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; } }' -ErrorAction SilentlyContinue
 				$uiHost = Start-LobbyInstance @{ "S3AIR_LOBBY_OPEN" = "hostlan"; "S3AIR_LOBBY_CODE" = $uiCode; "S3AIR_LOGNAME" = "_host" }
@@ -1145,10 +1119,7 @@ try
 						Stop-StartedProcesses
 						Remove-Item -LiteralPath $gameLog, $probeLog, $probeOnlineLog, $onlineLog -Force -ErrorAction SilentlyContinue
 						if ($withMarker) { Set-Content -LiteralPath $probeMarker -Value 'test hooks' -Encoding ascii } elseif (Test-Path -LiteralPath $probeMarker) { Remove-Item -LiteralPath $probeMarker -Force }
-						foreach ($key in $probeVariables.Keys) { [Environment]::SetEnvironmentVariable($key, [string]$probeVariables[$key], 'Process') }
-						try { $probeProcess = Start-Process -FilePath $packageExe.FullName -WorkingDirectory $packageDir -PassThru }
-						finally { foreach ($key in $probeVariables.Keys) { [Environment]::SetEnvironmentVariable($key, $null, 'Process') } }
-						[void]$startedProcesses.Add($probeProcess)
+						$probeProcess = Start-CheckProcess $packageExe.FullName $packageDir $probeVariables
 						$null = Wait-Until { ((Read-SharedText $gameLog) -match 'Ready to go') -or ((Read-SharedText $probeLog) -match 'Ready to go') } 60
 						Start-Sleep -Seconds 14		# Hosting would have written its online log by now
 						$defaultLogText = Read-SharedText $gameLog
@@ -1591,17 +1562,17 @@ public class RelayFlood
 			if (Wants 'M')
 			{
 				Write-Step 'M. Public matchmaking server registration and code join'
-				$randomBytes = New-Object byte[] 5
-				$random = [Security.Cryptography.RandomNumberGenerator]::Create()
-				try { $random.GetBytes($randomBytes) } finally { $random.Dispose() }
-				$serverSession = ([BitConverter]::ToString($randomBytes)).Replace('-', '').ToLowerInvariant()
+				$sessionDigits = (New-SessionCode).Replace('-', '').Substring(0, 12)
+				$serverSession = ([long]$sessionDigits).ToString('x')
 				$serverHostLog = Join-Path $appdata 'logfile_serverhost.txt'
 				$serverFriendLog = Join-Path $appdata 'logfile_serverfriend.txt'
 				$serverHostOnline = Join-Path $appdata 'online_log_serverhost.txt'
 				$serverFriendOnline = Join-Path $appdata 'online_log_serverfriend.txt'
+				# Test hooks suppress the native build's default lobby/relay server. Use the same public relay as the release build so this exercises the real NAT fallback path.
+				$serverRelay = 'wss://sonic3-airnet-relay.onrender.com'
 				Remove-Item $serverHostLog, $serverFriendLog, $serverHostOnline, $serverFriendOnline -ErrorAction SilentlyContinue
 				Stop-StartedProcesses
-				$serverHost = Start-GameProcess @{ 'S3AIR_NETPLAY'="hostserver:$serverSession"; 'S3AIR_LOGNAME'='_serverhost' }
+				$serverHost = Start-GameProcess @{ 'S3AIR_NETPLAY'="hostserver:$serverSession"; 'S3AIR_LOGNAME'='_serverhost'; 'S3AIR_RELAY'=$serverRelay }
 				$hostRegistered = Wait-Until { (Read-SharedText $serverHostLog) -match 'game server answered, success = 1' -or $serverHost.HasExited } 60
 				$hostRegistered = $hostRegistered -and (Read-SharedText $serverHostLog) -match 'game server answered, success = 1'
 				Add-Result 'M1' 'Host registers its temporary session with the public matchmaking server' $hostRegistered $(if ($hostRegistered) { "session $serverSession" } else { 'no successful registration response within 60 seconds' })
@@ -1609,17 +1580,44 @@ public class RelayFlood
 				$serverJoinDetail = 'host did not register; friend join was not attempted'
 				if ($hostRegistered)
 				{
-					$serverFriend = Start-GameProcess @{ 'S3AIR_NETPLAY'="joinserver:$serverSession"; 'S3AIR_LOGNAME'='_serverfriend' }
-					$serverJoinReached = Wait-Until { (Read-SharedText $serverFriendOnline) -match '^\[friend\].* state=5 ' -or (Read-SharedText $serverFriendLog) -match 'giving up|Could not reach the matchmaking server' -or $serverFriend.HasExited } 120
+					$serverFriend = Start-GameProcess @{ 'S3AIR_NETPLAY'="joinserver:$serverSession"; 'S3AIR_LOGNAME'='_serverfriend'; 'S3AIR_NETPLAY_NO_LAN_DISCOVERY'='1'; 'S3AIR_RELAY'=$serverRelay }
+					# Do not stop at the first state=5 line: the online log and the regular
+					# friend log are flushed independently, so that line can be visible
+					# before the connection/snapshot proof is visible in the other file.
+					$serverJoinReached = Wait-Until {
+						$friendText = Read-SharedText $serverFriendLog
+						$friendOnlineText = Read-SharedText $serverFriendOnline
+						$introduced = $friendText -match 'the game server introduced the host'
+						$connected = $friendText -match 'connected to host'
+						$gameLoaded = $friendText -match 'game state loaded, now at frame'
+						$inGame = $friendOnlineText -match '(?m)^\[friend\].* state=5 '
+						$relayFallback = $friendText -match 'connecting through the relay server instead'
+						$relayActive = $friendOnlineText -match '(?m)^\[friend\].* state=5 .*relay=1'
+						$proofRoute = -not $relayFallback -or $relayActive
+						($introduced -and $connected -and $gameLoaded -and $inGame -and $proofRoute) -or
+						($friendText -match 'giving up|Could not reach the matchmaking server') -or $serverFriend.HasExited
+					} 120
 					$friendText = Read-SharedText $serverFriendLog
 					$friendOnlineText = Read-SharedText $serverFriendOnline
-					$loadedByCode = $friendText -match 'connected to host' -and $friendText -match 'game state loaded, now at frame' -and $friendOnlineText -match '^\[friend\].* state=5 '
-					$serverJoinReached = $serverJoinReached -and $loadedByCode
-					$serverJoinDetail = "connected through server and loaded game: $loadedByCode"
+					$loadedByCode = $friendText -match 'connected to host' -and $friendText -match 'game state loaded, now at frame' -and $friendOnlineText -match '(?m)^\[friend\].* state=5 '
+					$introduced = $friendText -match 'the game server introduced the host'
+					$relayFallback = $friendText -match 'connecting through the relay server instead'
+					$relayActive = $friendOnlineText -match '(?m)^\[friend\].* state=5 .*relay=1'
+					$serverJoinReached = $serverJoinReached -and $loadedByCode -and $introduced -and (-not $relayFallback -or $relayActive)
+					$route = if ($relayFallback -and $relayActive) { 'public relay fallback' } elseif ($loadedByCode) { 'direct connection' } else { 'none' }
+					$serverJoinDetail = "server introduced host: $introduced, game loaded: $loadedByCode, route: $route, relay setting: $serverRelay"
+					$failure = [regex]::Match($friendText, 'Netplay failure: ([A-Z_]+)')
+					if ($failure.Success) { $serverJoinDetail += ", failure: " + $failure.Groups[1].Value }
 				}
 				Add-Result 'M2' 'Friend joins the host through public matchmaking by session code' $serverJoinReached $serverJoinDetail
 				Stop-StartedProcesses
-				Save-RunLogs 'M'
+				$logsFolder = Join-Path $checksDir 'last_logs'
+				New-Item -ItemType Directory -Path $logsFolder -Force | Out-Null
+				foreach ($path in @($serverHostLog, $serverFriendLog, $serverHostOnline, $serverFriendOnline)) {
+					$archivePath = Join-Path $logsFolder ('M-' + (Split-Path -Leaf $path))
+					if (Test-Path -LiteralPath $path) { Copy-Item -LiteralPath $path -Destination $archivePath -Force }
+					elseif (Test-Path -LiteralPath $archivePath) { Remove-Item -LiteralPath $archivePath }
+				}
 			}
 
 			# ---------------------------------------------------------------------------------------------------
@@ -1642,8 +1640,8 @@ public class RelayFlood
 				[void](Start-GameProcess @{ 'S3AIR_NETPLAY'="hostlan:$code"; 'S3AIR_LOGNAME'='_party1'; 'S3AIR_NETPLAY_DEBUG'='1'; 'S3AIR_CHECK_CAPTURE_DIR'=(Join-Path $checksDir 'last_logs'); 'S3AIR_CHECK_CAPTURE_PREFIX'='N4' })
 				Start-Sleep -Seconds 8
 				foreach ($slot in 2..4) {
-					$inputMask = if ($slot -eq 2) { '128' } elseif ($slot -eq 3) { '136' } else { '132' }
-					$variables = @{ 'S3AIR_NETPLAY'="joinlan:$code"; 'S3AIR_LOGNAME'="_party$slot"; 'S3AIR_NETPLAY_DEBUG'='1'; 'S3AIR_NETPLAY_TEST_INPUT'=$inputMask }
+					$inputMask = if ($slot -eq 2) { '8' } elseif ($slot -eq 3) { '4' } else { '16' }
+					$variables = @{ 'S3AIR_NETPLAY'="joinlan:$code"; 'S3AIR_LOGNAME'="_party$slot"; 'S3AIR_NETPLAY_DEBUG'='1'; 'S3AIR_NETPLAY_TEST_INPUT'=$inputMask; 'S3AIR_NETPLAY_TEST_INPUT_NEUTRAL_FRAMES'='900' }
 					if ($slot -eq 3) { $variables['S3AIR_NETPLAY_RECONNECT_TEST']='1' }
 					[void](Start-GameProcess $variables)
 					$slotLog = $networkLogs[$slot - 1]
@@ -1651,8 +1649,20 @@ public class RelayFlood
 					$slotText = Read-SharedText $slotLog
 					Add-Result "N$slot" "Online friend receives player slot $slot and a running-game snapshot" ($joined -and $slotText -match "assigned player $slot" -and $slotText -match 'game state loaded, now at frame') ''
 				}
-				$fourReady = Wait-Until { (Read-SharedText $networkLogs[0]) -match 'CHECK\|network party\|PASS\|players4 input20080 input30088 input40084' } 60
-				if ($fourReady) { Start-Sleep -Seconds 20 }
+				$idleRosterReady = Wait-Until { (Read-SharedText $networkLogs[0]) -match 'CHECK\|idle network roster\|(PASS|FAIL)\|' } 45
+				$idleRosterText = Read-SharedText $networkLogs[0]
+				$idleRosterPassed = $idleRosterReady -and $idleRosterText -match 'CHECK\|idle network roster\|PASS\|mask 0f players 4 joined 1 input 000000000000'
+				$idleRosterDetail = if ($idleRosterReady) { [regex]::Match($idleRosterText, 'CHECK\|idle network roster\|(?:PASS|FAIL)\|([^\r\n]*)').Groups[1].Value } else { 'roster check did not report before its timeout' }
+				Add-Result 'N4a' 'Four connected players appear as separate actors from the synchronized lobby roster while all three friends send neutral input' $idleRosterPassed $idleRosterDetail
+				$fourReady = Wait-Until { (Read-SharedText $networkLogs[0]) -match 'CHECK\|network party\|PASS\|players4 input20008 input30004 input40010' } 60
+				if ($fourReady) { Start-Sleep -Seconds 30 }
+				$independentResultReady = Wait-Until {
+					$allReported = $true
+					foreach ($slot in 1..4) {
+						if ((Read-SharedText $networkLogs[$slot - 1]) -notmatch 'CHECK\|independent actor input\|(PASS|FAIL)\|') { $allReported = $false }
+					}
+					$allReported
+				} 45
 				$allNetworkText = ''
 				for ($slot = 1; $slot -le 4; ++$slot) {
 					$slotText = Read-SharedText $networkLogs[$slot - 1]
@@ -1662,7 +1672,25 @@ public class RelayFlood
 				$middleReconnected = (Read-SharedText $networkLogs[2]) -match 'reconnected and restored the existing session'
 				$hostText = Read-SharedText $networkLogs[0]
 				$lastInputs = @([regex]::Matches($hostText, 'CHECK\|network party\|PASS\|([^\r\n]*)'))
-				$keptSlot4 = $lastInputs.Count -gt 0 -and $lastInputs[-1].Groups[1].Value -match 'players4 input20080 input30088 input40084'
+				$keptSlot4 = $lastInputs.Count -gt 0 -and $lastInputs[-1].Groups[1].Value -match 'players4 input20008 input30004 input40010'
+				$actorStateByPeer = @{}
+				$actorFramesByPeer = @{}
+				for ($slot = 1; $slot -le 4; ++$slot) {
+					$peerText = Read-SharedText $networkLogs[$slot - 1]
+					$records = @([regex]::Matches($peerText, 'CHECK\|sync actor (pose|state|stats)\|PASS\|([^\r\n]*)') | ForEach-Object { $_.Groups[1].Value + '|' + $_.Groups[2].Value } | Sort-Object)
+					$actorStateByPeer[$slot] = $records
+					$actorFramesByPeer[$slot] = @($records | ForEach-Object { if ($_ -match '\|f([0-9a-f]+) p') { $Matches[1] } } | Sort-Object -Unique)
+				}
+				$commonActorFrames = @($actorFramesByPeer[1] | Where-Object { $frame = $_; ($actorFramesByPeer[2] -contains $frame) -and ($actorFramesByPeer[3] -contains $frame) -and ($actorFramesByPeer[4] -contains $frame) })
+				$actorStatesEqual = $commonActorFrames.Count -ge 5
+				if ($actorStatesEqual) {
+					foreach ($slot in 2..4) {
+						$peerCommon = @($actorStateByPeer[$slot] | Where-Object { $entry = $_; $commonActorFrames | Where-Object { $entry -match ('\|f' + [regex]::Escape($_) + ' p') } })
+						$hostCommon = @($actorStateByPeer[1] | Where-Object { $entry = $_; $commonActorFrames | Where-Object { $entry -match ('\|f' + [regex]::Escape($_) + ' p') } })
+						if (($peerCommon -join "`n") -ne ($hostCommon -join "`n")) { $actorStatesEqual = $false }
+					}
+				}
+				$actorSyncDetail = "common frames: $($commonActorFrames.Count), records per peer: $(@($actorStateByPeer.Values | ForEach-Object { $_.Count }) -join ', '), equal: $actorStatesEqual"
 				$featureReplicas = 0
 				foreach ($slotText in $networkLogs) { if ((Read-SharedText $slotText) -match 'CHECK\|network shared monitor\|PASS\|net 1 features 1 players 4 allocated 1 clones 3') { ++$featureReplicas } }
 				$moveReplicas = 0
@@ -1673,9 +1701,13 @@ public class RelayFlood
 					if ($peerText -match 'CHECK\|network boss phase\|PASS\|net 1 allocated 1 first 1 duplicate 1 partner 1') { ++$bossReplicas }
 				}
 				$desync = $allNetworkText -match "game drifted away|fingerprint mismatch|Script assertion failed|Invalid memory access|Script compile error"
+				$independentInputResults = [regex]::Matches($allNetworkText, 'CHECK\|independent actor input\|PASS\|distinct 1 p2-right-edge 1 p3-left-edge 1 p4-grounded-jump-edge 1')
+				$independentInputPassed = $independentResultReady -and $independentInputResults.Count -eq 4
 				Add-Result 'N5' 'All four real input slots drive the shared running game' $fourReady ''
 				Add-Result 'N6' 'Player three reconnects while player four retains their own input slot' ($middleReconnected -and $keptSlot4) ("middle reconnected: $middleReconnected, final slot inputs correct: $keptSlot4")
 				Add-Result 'N7' 'Four-player simulation runs without synchronization repair or script failure' ($fourReady -and -not $desync) ''
+				Add-Result 'N11' 'Every four-player actor position, velocity, state, character, rings, score and lives record matches across peers at the same game frame' ($fourReady -and $actorStatesEqual) $actorSyncDetail
+				Add-Result 'N12' 'Four distinct actor objects respond to their own remote right, left and jump inputs' $independentInputPassed ("all players reported: $independentResultReady, successful peer reports: $($independentInputResults.Count)/4")
 				Add-Result 'N8' 'The online team feature creates three deterministic teammate monitor effects' ($fourReady -and $featureReplicas -eq 4) ("peer copies reporting three clones: $featureReplicas/4")
 				Add-Result 'N9' 'The online team move launches a teammate with synchronized velocity' ($fourReady -and $moveReplicas -eq 4) ("peer copies reporting a launch: $moveReplicas/4")
 				Add-Result 'N10' 'Two online players complete a coordinated boss phase' ($fourReady -and $bossReplicas -eq 4) ("peer copies reporting a boss phase: $bossReplicas/4")
@@ -2301,19 +2333,20 @@ public class RelayFlood
 				finally { Stop-StartedProcesses }
 				}
 
-				# --- J3: three computers, but only two players joined: the third computer is a spectator from the start; one player completes, one fails
+				# --- J3: three connected and occupied player slots; player 3 has no physical input but still gets a real runner
 				if (Run-J 'J3') {
 				try
 				{
-					$j3 = Invoke-JScenario 'J3' 5 2 @('128', '0') 2 420
-					Test-JScenario $j3 'J3' '2144' 1 'two players and a spectator computer'
-					Test-JSync $j3 'J3' 'two players and a spectator'
-					$specViews = Get-JViews $j3.Texts.f2
-					Add-Result 'J3h' 'A connected friend who never joined has no run of his own: his computer shows a running runner (never an absent one)' (($specViews.Count -ge 3) -and (@($specViews | Where-Object { $_.View -ge 2 }).Count -eq 0)) ("views: " + (($specViews | ForEach-Object { $_.View } | Select-Object -Unique) -join ','))
+					$j3 = Invoke-JScenario 'J3' 5 2 @('128', '0') 3 420
+					Test-JScenario $j3 'J3' '2114' 1 'three connected players, including a neutral-input player'
+					Test-JSync $j3 'J3' 'three connected players'
+					$thirdViews = Get-JViews $j3.Texts.f2
+					$thirdOwnRun = @($thirdViews | Where-Object { $_.Role -eq 3 -and $_.View -eq 2 -and $_.Own -eq 0 }).Count
+					Add-Result 'J3h' 'Player 3 receives and views a real third runner while sending neutral input' ($thirdOwnRun -ge 3) ("own-run samples while running: $thirdOwnRun; views: " + (($thirdViews | ForEach-Object { $_.View } | Select-Object -Unique) -join ','))
 					# The picture of every running player must show his runner (Sonic is blue, the floor orange and brown): count blue pixels where the runner stands
 					Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
 					$runnerPixels = @{}
-					foreach ($k in @('host', 'f1'))
+					foreach ($k in @('host', 'f1', 'f2'))
 					{
 						$bmpPath = Join-Path $lastLogs ('J3-' + $k + '-bs-run.bmp')
 						$count = -1
@@ -2326,7 +2359,8 @@ public class RelayFlood
 						}
 						$runnerPixels[$k] = $count
 					}
-					Add-Result 'J3m' 'The picture of each running player shows his runner (blue pixels where Sonic stands; none means the runner was not drawn)' (($runnerPixels['host'] -ge 60) -and ($runnerPixels['f1'] -ge 60)) ("blue pixels: host $($runnerPixels['host']), friend 1 $($runnerPixels['f1'])")
+					$allRunnersVisible = @($runnerPixels.Values | Where-Object { $_ -ge 60 }).Count -eq 3
+					Add-Result 'J3m' 'Each of the three player screens visibly draws its own runner' $allRunnersVisible ("blue pixels: host $($runnerPixels['host']), friend 1 $($runnerPixels['f1']), friend 2 $($runnerPixels['f2'])")
 				}
 				catch { Add-Result 'J3a' 'Blue Sphere scenario J3 ran' $false $_.Exception.Message }
 				finally { Stop-StartedProcesses }
@@ -2372,37 +2406,6 @@ public class RelayFlood
 				}
 			}
 
-			if (Wants 'Q')
-			{
-				Write-Step 'Q. Four-player quadrant split-screen (extended local engine)'
-				$quadTarget = Join-Path $appdata 'mods\PartyHarness'
-				if (Test-Path $quadTarget) { Remove-Item -LiteralPath $quadTarget -Recurse -Force }
-				Copy-Item (Join-Path $checksDir 'harness\PartyHarness') $quadTarget -Recurse
-				$quadMain = Join-Path $quadTarget 'scripts\main.lemon'
-				$quadText = (Get-Content -Raw $quadMain).Replace('__PLAYER_COUNT__', '4').Replace('constant bool PARTY_QUAD_TEST = false', 'constant bool PARTY_QUAD_TEST = true')
-				Set-Content -Path $quadMain -Value $quadText -Encoding utf8 -NoNewline
-				Set-ActiveMods @('PartyHarness', 'DropInCoop')
-				$configText = $savedConfigText.Replace('"StartPhase": "2"', '"StartPhase": "3"')
-				$configText = [regex]::Replace($configText, '(?m)^(\s*)"LoadSaveState": "([^"]*)",', '$1//"LoadSaveState": "$2",')
-				Set-Content -Path $configPath -Value $configText -Encoding utf8
-				Remove-Item $logFile -ErrorAction SilentlyContinue
-				$quadGame = Start-GameProcess @{ 'S3AIR_CHECK_CAPTURE_DIR' = (Join-Path $checksDir 'last_logs'); 'S3AIR_CHECK_CAPTURE_PREFIX' = 'Q4' }
-				[void](Wait-Until { (Read-SharedText $logFile) -match 'CHECK\|run complete\||Invalid memory access|Script assertion failed|Script compile error|Unable to resolve identifier' -or $quadGame.HasExited } 100)
-				$quadLog = Read-SharedText $logFile
-				Stop-StartedProcesses
-				Set-Content -Path (Join-Path $checksDir 'last_logs\Q4-logfile.txt') -Value $quadLog -Encoding utf8
-				$errors = [regex]::Match($quadLog, '(?im)^.*(compile error|Unable to resolve|Invalid memory access|Script assertion failed|Invalid VRAM access).*$')
-				Add-Result 'Q1' 'Four-view scripts load and complete without engine errors' (-not $errors.Success -and $quadLog -match 'CHECK\|run complete\|') $(if ($errors.Success) { $errors.Value } else { '' })
-				$quadChecks = @(@{ Name='party actors'; Id='Q2'; Title='All four actors are active' }, @{ Name='party camera'; Id='Q3'; Title='Four-way split is active' }, @{ Name='four independent cameras'; Id='Q4'; Title='Players three and four have independent cameras' }, @{ Name='party players spaced'; Id='Q5'; Title='Four-player visual capture has readable character spacing' }, @{ Name='party picture'; Id='Q6'; Title='Engine framebuffer captured' }, @{ Name='party alive'; Id='Q7'; Title='All four players remain alive' }, @{ Name='quad per-view scroll data'; Id='Q9'; Title='Each viewport retains its own line-scroll data' })
-				foreach ($contract in $quadChecks) {
-					$entry = [regex]::Match($quadLog, ('CHECK\|' + [regex]::Escape($contract.Name) + '\|(PASS|FAIL)\|(.*)'))
-					Add-Result $contract.Id $contract.Title ($entry.Success -and $entry.Groups[1].Value -eq 'PASS') $(if ($entry.Success) { $entry.Groups[2].Value } else { 'not reported' })
-				}
-				$captureStats = Get-QuadCaptureStats (Join-Path $checksDir 'last_logs\Q4-party-quad.bmp')
-				$allQuadrantsVisible = $null -ne $captureStats -and $captureStats.Width -ge 320 -and $captureStats.Height -ge 200 -and @($captureStats.Quadrants | Where-Object { $_ -lt 200 }).Count -eq 0
-				Add-Result 'Q8' 'Captured frame has visible level pixels in all four quadrants' $allQuadrantsVisible $(if ($null -ne $captureStats) { 'sampled pixels: ' + ($captureStats.Quadrants -join '/') } else { 'engine framebuffer capture is missing' })
-			}
-
 			if (Wants "R")
 			{
 				Write-Step "R. Reconnect to the existing online session after a transport disconnect"
@@ -2413,6 +2416,149 @@ public class RelayFlood
 				Add-Result 'R1' 'A dropped friend reconnects and receives a fresh game snapshot' ($resumed.Reached -and $forced -and $restored -and $loadedCount -ge 2) ("forced disconnect: $forced, restored: $restored, snapshots: $loadedCount")
 				$progress = @(Get-FriendFps | Where-Object { $_ -gt 0 })
 				Add-Result 'R2' 'The resumed online game continues advancing without sync repairs' ($restored -and $progress.Count -gt 1 -and (Get-FriendRepairs) -eq 0) ("positive frame samples: " + $progress.Count + ", repairs: " + (Get-FriendRepairs))
+
+				Write-Step "R3/R4. Repair an incomplete input-history packet and resume the online game"
+				$gapRepair = Invoke-OnlineJoin (New-SessionCode) @{ 'S3AIR_NETPLAY_TEST_FRAME_GAP' = '1' } 35 'R3R4'
+				$gapLog = $gapRepair.Log
+				$gapLines = @($gapRepair.Lines)
+				$gapInjected = ([regex]::Matches($gapLog, 'injecting a one-frame input-history gap')).Count
+				$gapRequests = ([regex]::Matches($gapLog, 'asking for a repair')).Count
+				$gapAccepted = ([regex]::Matches($gapLog, "client's game drifted away at frame .* sending the game state again")).Count
+				$gapLoads = ([regex]::Matches($gapLog, 'game state loaded, now at frame')).Count
+				$gapStateLines = @($gapLines | Where-Object { $_ -match '^\[friend\].* state=5 ' })
+				$gapSyncFrames = @($gapStateLines | ForEach-Object { $m = [regex]::Match($_, 'last sync ok at frame (\d+)'); if ($m.Success) { [int]$m.Groups[1].Value } })
+				$gapSyncAdvanced = $gapSyncFrames.Count -ge 2 -and (($gapSyncFrames | Measure-Object -Maximum).Maximum -gt ($gapSyncFrames | Measure-Object -Minimum).Minimum)
+				$gapTimedOut = -not $gapRepair.Reached
+				Add-Result 'R3' 'An incomplete input-history packet triggers exactly one authoritative repair' ($gapRepair.Reached -and $gapInjected -eq 1 -and $gapRequests -eq 1 -and $gapAccepted -eq 1 -and $gapLoads -eq 2) ("timed out: $gapTimedOut; injected: $gapInjected; repair requests: $gapRequests; host acceptances: $gapAccepted; state loads: $gapLoads")
+				Add-Result 'R4' 'The friend resumes in state 5 and advances its sync frame after repair' ($gapRepair.Reached -and $gapLoads -eq 2 -and $gapStateLines.Count -gt 0 -and $gapSyncAdvanced) ("timed out: $gapTimedOut; state=5 samples after join: $($gapStateLines.Count); sync frames: " + $(if ($gapSyncFrames.Count -gt 0) { $gapSyncFrames -join ',' } else { 'none' }))
+				Write-Step "R5/R6. Retry a corrupted loaded snapshot"
+				$hashRepair = Invoke-OnlineJoin (New-SessionCode) @{ 'S3AIR_NETPLAY_TEST_SNAPSHOT_HASH' = '1' } 35 'R5R6'
+				$hashInjected = ([regex]::Matches($hashRepair.Log, 'changed the loaded snapshot before acknowledgement')).Count
+				$hashRetries = ([regex]::Matches($hashRepair.Log, 'loaded state hash mismatch at frame .*?, retrying snapshot')).Count
+				$hashLoads = ([regex]::Matches($hashRepair.Log, 'game state loaded, now at frame')).Count
+				$hashSuccess = ([regex]::Matches($hashRepair.Log, 'host: client loaded the game state, resuming at frame')).Count
+				$hashStateLines = @($hashRepair.Lines | Where-Object { $_ -match '^\[friend\].* state=5 ' })
+				$hashSyncFrames = @($hashStateLines | ForEach-Object { $m = [regex]::Match($_, 'last sync ok at frame (\d+)'); if ($m.Success) { [int]$m.Groups[1].Value } })
+				$hashAdvanced = $hashSyncFrames.Count -ge 2 -and (($hashSyncFrames | Measure-Object -Maximum).Maximum -gt ($hashSyncFrames | Measure-Object -Minimum).Minimum)
+				Add-Result 'R5' 'A corrupted snapshot is retried once and accepted by the host' ($hashRepair.Reached -and $hashInjected -eq 1 -and $hashRetries -eq 1 -and $hashLoads -eq 2 -and $hashSuccess -eq 1) ("injected: $hashInjected; retries: $hashRetries; loads: $hashLoads; host successes: $hashSuccess")
+				Add-Result 'R6' 'The friend advances its sync frame after the snapshot retry' ($hashRepair.Reached -and $hashLoads -eq 2 -and $hashAdvanced) ("state=5 samples: $($hashStateLines.Count); sync frames: " + ($hashSyncFrames -join ','))
+
+				Write-Step "R7/R8. Reconnect after a second drop before the snapshot arrives"
+				$earlyDrop = Invoke-OnlineJoin (New-SessionCode) @{ 'S3AIR_NETPLAY_RECONNECT_TEST' = '1'; 'S3AIR_NETPLAY_TEST_RECONNECT_DROP' = '1' } 35 'R7R8'
+				$earlyInjected = ([regex]::Matches($earlyDrop.Log, 'dropping the reconnected transport before the snapshot')).Count
+				$earlyLoads = ([regex]::Matches($earlyDrop.Log, 'game state loaded, now at frame')).Count
+				$earlyRestored = ([regex]::Matches($earlyDrop.Log, 'reconnected and restored the existing session')).Count
+				$earlyHostClosed = $earlyDrop.Log -match 'giving up,.*host closed'
+				$earlyFrames = @($earlyDrop.Lines | Where-Object { $_ -match '^\[friend\].* state=5 ' } | ForEach-Object { $m = [regex]::Match($_, 'last sync ok at frame (\d+)'); if ($m.Success) { [int]$m.Groups[1].Value } })
+				$earlyAdvanced = $earlyFrames.Count -ge 2 -and (($earlyFrames | Measure-Object -Maximum).Maximum -gt ($earlyFrames | Measure-Object -Minimum).Minimum)
+				Add-Result 'R7' 'A second drop before the reconnect snapshot keeps the game reconnect alive' ($earlyDrop.Reached -and $earlyInjected -eq 1 -and $earlyRestored -eq 1 -and $earlyLoads -eq 2 -and -not $earlyHostClosed) ("injected: $earlyInjected; restored: $earlyRestored; snapshots: $earlyLoads")
+				Add-Result 'R8' 'The friend advances after the interrupted reconnect' ($earlyDrop.Reached -and $earlyAdvanced) ("sync frames: " + ($earlyFrames -join ','))
+
+				Write-Step "R9/R10. Drop the first authenticated connection before the lobby state"
+				$initialDrop = Invoke-OnlineJoin (New-SessionCode) @{ 'S3AIR_NETPLAY_TEST_INITIAL_LOBBY_DROP' = '1' } 25 'R9R10'
+				$initialInjected = ([regex]::Matches($initialDrop.Log, 'dropping the first authenticated transport before the lobby state')).Count
+				$initialRejoined = $initialDrop.Log -match 'reconnected to the lobby, back in player slot 2'
+				$initialFrames = @($initialDrop.Lines | Where-Object { $_ -match '^\[friend\].* state=5 ' } | ForEach-Object { $m = [regex]::Match($_, 'last sync ok at frame (\d+)'); if ($m.Success) { [int]$m.Groups[1].Value } })
+				$initialAdvanced = $initialFrames.Count -ge 2 -and (($initialFrames | Measure-Object -Maximum).Maximum -gt ($initialFrames | Measure-Object -Minimum).Minimum)
+				Add-Result 'R9' 'A drop before the first lobby state reconnects to the authenticated slot' ($initialInjected -eq 1 -and $initialRejoined) ("injected: $initialInjected; rejoined: $initialRejoined")
+				Add-Result 'R10' 'The game starts and sync advances after the early lobby drop' ($initialDrop.Reached -and $initialAdvanced -and (Get-FriendRepairs) -eq 0) ("sync frames: " + ($initialFrames -join ','))
+			}
+
+			if ((Wants 'R') -or ($Only -contains 'R11'))
+			{
+				Write-Step 'R11/R12. The host presses START GAME while a friend is still reconnecting'
+				Set-Content -Path $configPath -Value $savedConfigText -Encoding utf8 -NoNewline		# (an earlier stage may leave its own start-up config, and the lobby switches need the normal main menu)
+				Set-ActiveMods @('DropInCoop')
+				Stop-StartedProcesses
+				$lastLogs = Join-Path $checksDir 'last_logs'
+				New-Item -ItemType Directory -Path $lastLogs -Force | Out-Null
+				$r11Suffixes = @('_rhost', '_rf1', '_rf2')
+				foreach ($suffix in $r11Suffixes) { Remove-Item (Join-Path $appdata ('logfile' + $suffix + '.txt')), (Join-Path $appdata ('online_log' + $suffix + '.txt')) -ErrorAction SilentlyContinue }
+				try
+				{
+					# Three players, because the host cannot start a game whose only friend is away. START GAME comes 35 seconds after the first friend is in. The second friend
+					# (player 3, who picks Sonic instead of the slot's own Knuckles) drops a few seconds after joining and stays away until the game is running.
+					$r11Code = New-SessionCode
+					[void](Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'hostlan'; 'S3AIR_LOBBY_CODE' = $r11Code; 'S3AIR_LOGNAME' = '_rhost'; 'S3AIR_LOBBY_AUTOSTART' = '35'; 'S3AIR_LOBBY_AUTOGAME' = '0x0001' })
+					Start-Sleep -Seconds 10
+					[void](Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'join'; 'S3AIR_LOBBY_CODE' = $r11Code; 'S3AIR_LOGNAME' = '_rf1'; 'S3AIR_LOBBY_AUTOREADY' = '1' })
+					[void](Wait-Until { (Get-NetLog '_rhost') -match 'a friend proved the code and is player 2' } 90)
+					[void](Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'join'; 'S3AIR_LOBBY_CODE' = $r11Code; 'S3AIR_LOGNAME' = '_rf2'; 'S3AIR_LOBBY_AUTOREADY' = '1'; 'S3AIR_CHARACTER' = 'sonic'; 'S3AIR_NETPLAY_LOBBY_DROP_TEST' = '1'; 'S3AIR_NETPLAY_TEST_REJOIN_DELAY' = '40' })
+					$r11Lines = { @((Read-SharedText (Join-Path $appdata 'online_log_rf2.txt')) -split "`r?`n" | Where-Object { $_ -match '^\[friend\].* state=5 ' }) }
+					$r11Playing = Wait-Until { @(& $r11Lines).Count -gt 0 } 180
+					if ($r11Playing) { Start-Sleep -Seconds 25 }
+					$r11HostText = Get-NetLog '_rhost'
+					$r11FriendText = Get-NetLog '_rf2'
+					$r11State = @(& $r11Lines)
+				}
+				finally
+				{
+					Stop-StartedProcesses
+					foreach ($suffix in $r11Suffixes) { Copy-Item (Join-Path $appdata ('logfile' + $suffix + '.txt')) (Join-Path $lastLogs ('R11' + $suffix + '.txt')) -Force -ErrorAction SilentlyContinue }
+				}
+				$r11ReservedAt = $r11HostText.IndexOf('the slot is reserved for reconnection')
+				$r11StartedAt = $r11HostText.IndexOf('Netplay host: starting game')
+				$r11BackAt = $r11HostText.IndexOf('friend came back, getting its kept player slot 3')
+				$r11WasAway = ($r11ReservedAt -ge 0) -and ($r11StartedAt -gt $r11ReservedAt) -and ($r11BackAt -gt $r11StartedAt)
+				$r11HostPicks = [regex]::Match($r11HostText, 'characters of this game: [^\r\n]*').Value
+				$r11FriendPicks = [regex]::Match($r11FriendText, 'characters of this game: [^\r\n]*').Value
+				Add-Result 'R11' 'A friend who is reconnecting when the host starts keeps the character it picked' ($r11WasAway -and ($r11HostPicks -match 'player 3 SONIC') -and ($r11FriendPicks -match 'player 3 SONIC')) ("away at the start: $r11WasAway; host: $r11HostPicks; friend: $r11FriendPicks")
+				$r11Frames = @($r11State | ForEach-Object { $m = [regex]::Match($_, 'last sync ok at frame (\d+)'); if ($m.Success) { [int]$m.Groups[1].Value } })
+				$r11Advanced = $r11Frames.Count -ge 2 -and (($r11Frames | Measure-Object -Maximum).Maximum -gt ($r11Frames | Measure-Object -Minimum).Minimum)
+				$r11Repairs = @($r11State | Where-Object { $_ -match ' repairs=[1-9]' }).Count
+				Add-Result 'R12' 'That friend joins the running game and stays in sync' ($r11Playing -and $r11Advanced -and $r11Repairs -eq 0) ("sync frames: " + ($r11Frames -join ',') + "; lines with repairs: $r11Repairs")
+			}
+
+			if (Wants 'I')
+			{
+				Write-Step "I. With two players online, the friend's screen follows the friend's own character"
+				Set-Content -Path $configPath -Value $savedConfigText -Encoding utf8 -NoNewline		# (an earlier stage may leave its own start-up config, and the lobby switches need the normal main menu)
+				Set-ActiveMods @('DropInCoop')
+				Stop-StartedProcesses
+				$lastLogs = Join-Path $checksDir 'last_logs'
+				$viewDirs = @{}
+				foreach ($role in 'host', 'friend')
+				{
+					$viewDirs[$role] = Join-Path $lastLogs ('I-' + $role)
+					if (Test-Path -LiteralPath $viewDirs[$role]) { Remove-Item -LiteralPath $viewDirs[$role] -Recurse -Force }
+					New-Item -ItemType Directory -Path $viewDirs[$role] -Force | Out-Null
+				}
+				foreach ($suffix in @('_ihost', '_ifriend')) { Remove-Item (Join-Path $appdata ('logfile' + $suffix + '.txt')), (Join-Path $appdata ('online_log' + $suffix + '.txt')) -ErrorAction SilentlyContinue }
+				try
+				{
+					# The host stands still in Hydrocity; the friend holds Right, so the two characters end up far apart and the two screens must differ
+					$iCode = New-SessionCode
+					[void](Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'hostlan'; 'S3AIR_LOBBY_CODE' = $iCode; 'S3AIR_LOGNAME' = '_ihost'; 'S3AIR_LOBBY_AUTOSTART' = '8'; 'S3AIR_LOBBY_AUTOGAME' = '0x0100'; 'S3AIR_SHOT_DIR' = $viewDirs.host })
+					Start-Sleep -Seconds 8
+					[void](Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'join'; 'S3AIR_LOBBY_CODE' = $iCode; 'S3AIR_LOGNAME' = '_ifriend'; 'S3AIR_LOBBY_AUTOREADY' = '1'; 'S3AIR_NETPLAY_TEST_INPUT' = '0x0008'; 'S3AIR_SHOT_DIR' = $viewDirs.friend })
+					$iPlaying = Wait-Until { (Read-SharedText (Join-Path $appdata 'online_log_ifriend.txt')) -match '(?m)^\[friend\].* state=5 .* mode=0c ' } 120
+					if ($iPlaying) { Start-Sleep -Seconds 12 }
+					foreach ($role in 'host', 'friend') { Set-Content -LiteralPath (Join-Path $viewDirs[$role] 'shot.request') -Value 'view' -Encoding ascii -NoNewline }
+					$iShots = Wait-Until { (Test-Path (Join-Path $viewDirs.host 'view.bmp')) -and (Test-Path (Join-Path $viewDirs.friend 'view.bmp')) } 20
+					Start-Sleep -Seconds 5
+					$iFriendLog = Read-SharedText (Join-Path $appdata 'online_log_ifriend.txt')
+				}
+				finally { Stop-StartedProcesses }
+				$iDifferent = 0.0
+				if ($iShots)
+				{
+					Add-Type -AssemblyName System.Drawing
+					$a = [System.Drawing.Bitmap]::new((Join-Path $viewDirs.host 'view.bmp'))
+					$b = [System.Drawing.Bitmap]::new((Join-Path $viewDirs.friend 'view.bmp'))
+					try
+					{
+						$total = 0; $changed = 0
+						if ($a.Width -eq $b.Width -and $a.Height -eq $b.Height)
+						{
+							for ($y = 0; $y -lt $a.Height; $y += 3) { for ($x = 0; $x -lt $a.Width; $x += 3) { $p = $a.GetPixel($x, $y); $q = $b.GetPixel($x, $y); ++$total; if ([Math]::Abs($p.R - $q.R) + [Math]::Abs($p.G - $q.G) + [Math]::Abs($p.B - $q.B) -gt 40) { ++$changed } } }
+						}
+						if ($total -gt 0) { $iDifferent = $changed / $total }
+					}
+					finally { $a.Dispose(); $b.Dispose() }
+				}
+				Add-Result 'I1' "With two players online, the friend's screen is its own view, not a copy of the host's" ($iPlaying -and $iShots -and $iDifferent -gt 0.25) ("in a level: $iPlaying; pictures: $iShots; pixels that differ: " + [Math]::Round($iDifferent * 100) + " percent (pictures in checks\last_logs\I-host and I-friend)")
+				$iRepairs = @($iFriendLog -split "`r?`n" | Where-Object { $_ -match '^\[friend\].* repairs=[1-9]' }).Count
+				Add-Result 'I2' 'The two games stay in sync while their screens differ' ($iPlaying -and $iRepairs -eq 0) ("log lines with repairs: $iRepairs")
 			}
 
 			if (Wants "E")
@@ -2432,7 +2578,7 @@ public class RelayFlood
 			# ---------------------------------------------------------------------------------------------------
 			if (Wants "F")
 			{
-			Write-Step "F. Split screen, score, rings and the start of Angel Island (game scripts, one window)"
+			Write-Step "F. Score, rings, teamwork and the start of Angel Island (game scripts, one window)"
 
 			$harnessTarget = Join-Path $appdata "mods\ChecksHarness"
 			if (Test-Path $harnessTarget) { Remove-Item $harnessTarget -Recurse -Force }
@@ -2468,7 +2614,6 @@ public class RelayFlood
 
 			$gameChecks = @(
 				@{ Id = "F2"; Name = "aiz start join"; Title = "Player 2 joins at the start of Angel Island while Sonic has not moved" },
-				@{ Id = "F3"; Name = "own view from the start"; Title = "Player 2 has his own view from the start of Angel Island" },
 				@{ Id = "F4"; Name = "score separate per player"; Title = "Score is kept separately for each player" },
 				@{ Id = "F5"; Name = "rings separate per player"; Title = "Getting hurt only costs the rings of the player who got hurt" },
 				@{ Id = "F6"; Name = "off screen ghost hidden while joined"; Title = "The off screen indicator for player 2 is hidden while he is playing" },
@@ -2484,6 +2629,8 @@ public class RelayFlood
 				@{ Id = "F16"; Name = "coordinated boss hits"; Title = "Two different players complete a coordinated boss phase" },
 				@{ Id = "F17"; Name = "shared monitor effect applied"; Title = "A shared rings monitor effect is applied only to player two" }
 				@{ Id = "F18"; Name = "player two opens monitor"; Title = "Player two opens a monitor collision and owns its effect" }
+				# Pending, not listed until the death/respawn work is done (the harness already reports them): "respawn beside a teammate" (the main character
+				# before a checkpoint; fails today) and "converted player two death" (needs hud.dirty.lives counting: with infinite lives on it proves nothing).
 			)
 			if ($Only -contains 'T') {
 				$gameChecks += @(
@@ -2638,190 +2785,6 @@ public class RelayFlood
 			}
 			}
 
-			# -Only G04,G11 runs just those acts of stage G
-			if ((Wants "G") -or (@($Only | Where-Object { $_ -match '^G\d\d$' }).Count -gt 0))
-			{
-			Write-Step "G. Split screen in every act (one game window per act)"
-
-			$actHarnessSource = Join-Path $checksDir "harness\ActHarness"
-			$actTargets = @(
-				@{ Id = "G01"; Code = "0x0000"; Name = "Angel Island 1" },
-				@{ Id = "G02"; Code = "0x0001"; Name = "Angel Island 2" },
-				@{ Id = "G03"; Code = "0x0100"; Name = "Hydrocity 1" },
-				@{ Id = "G04"; Code = "0x0101"; Name = "Hydrocity 2"; End = 1400; TeleportX = "0x0d00"; TeleportY = "0x0400" },
-				@{ Id = "G05"; Code = "0x0200"; Name = "Marble Garden 1" },
-				@{ Id = "G06"; Code = "0x0201"; Name = "Marble Garden 2" },
-				@{ Id = "G07"; Code = "0x0300"; Name = "Carnival Night 1" },
-				@{ Id = "G08"; Code = "0x0301"; Name = "Carnival Night 2" },
-				@{ Id = "G09"; Code = "0x0400"; Name = "Flying Battery 1" },
-				@{ Id = "G10"; Code = "0x0401"; Name = "Flying Battery 2" },
-				@{ Id = "G11"; Code = "0x0500"; Name = "IceCap 1"; End = 2200 },
-				@{ Id = "G12"; Code = "0x0501"; Name = "IceCap 2" },
-				@{ Id = "G13"; Code = "0x0600"; Name = "Launch Base 1" },
-				@{ Id = "G14"; Code = "0x0601"; Name = "Launch Base 2" },
-				@{ Id = "G15"; Code = "0x0700"; Name = "Mushroom Hill 1" },
-				@{ Id = "G16"; Code = "0x0701"; Name = "Mushroom Hill 2" },
-				@{ Id = "G17"; Code = "0x0800"; Name = "Sandopolis 1" },
-				@{ Id = "G18"; Code = "0x0801"; Name = "Sandopolis 2" },
-				@{ Id = "G19"; Code = "0x0900"; Name = "Lava Reef 1" },
-				@{ Id = "G20"; Code = "0x0901"; Name = "Lava Reef 2" },
-				@{ Id = "G21"; Code = "0x0a00"; Name = "Sky Sanctuary" },
-				@{ Id = "G22"; Code = "0x0b00"; Name = "Death Egg 1" },
-				@{ Id = "G23"; Code = "0x0b01"; Name = "Death Egg 2" },
-				@{ Id = "G24"; Code = "0x1601"; Name = "Hidden Palace" },
-				@{ Id = "G25"; Code = "0x1600"; Name = "Lava Reef boss"; Boss = $true },
-				@{ Id = "G26"; Code = "0x1700"; Name = "Death Egg boss"; Boss = $true }
-			)
-			foreach ($act in $actTargets)
-			{
-				$actFilter = @($Only | Where-Object { $_ -match '^G\d\d$' })
-				if ($actFilter.Count -gt 0 -and -not ($actFilter -contains $act.Id)) { continue }
-				$actHarnessTarget = Join-Path $appdata "mods\ActHarness"
-				if (Test-Path $actHarnessTarget) { Remove-Item $actHarnessTarget -Recurse -Force }
-				Copy-Item $actHarnessSource $actHarnessTarget -Recurse
-				$actMainPath = Join-Path $actHarnessTarget "scripts\main.lemon"
-				Set-Content -Path $actMainPath -Value (Get-Content -Raw $actMainPath).Replace("__ZONE_ACT__", $act.Code).Replace("__EXPECT_SPLIT__", $(if ($act.Boss) { "0" } else { "1" })).Replace("__END_FRAME__", $(if ($act.End) { [string]$act.End } else { "560" })).Replace("__TELEPORT_ON__", $(if ($act.TeleportX) { "1" } else { "0" })).Replace("__TELEPORT_X__", $(if ($act.TeleportX) { $act.TeleportX } else { "0" })).Replace("__TELEPORT_Y__", $(if ($act.TeleportY) { $act.TeleportY } else { "0" })) -Encoding utf8 -NoNewline
-				Set-ActiveMods @("ActHarness", "DropInCoop")
-				# Same start as the F stage: no developer save state, the level is started directly
-				$configText = $savedConfigText.Replace('"StartPhase": "2"', '"StartPhase": "3"')
-				$configText = [regex]::Replace($configText, '(?m)^(\s*)"LoadSaveState": "([^"]*)",', '$1//"LoadSaveState": "$2",')
-				Set-Content -Path $configPath -Value $configText -Encoding utf8
-				Remove-Item $logFile -ErrorAction SilentlyContinue
-				Stop-StartedProcesses
-
-				$actGame = Start-GameProcess @{ 'S3AIR_CHECK_CAPTURE_DIR' = (Join-Path $checksDir 'last_logs'); 'S3AIR_CHECK_CAPTURE_PREFIX' = $act.Id }
-				# Waits for the end of the check; takes a screenshot of the roaming part (split screen expected) and of any error window
-				$actFinished = $false
-				$actShot = $false
-				$actDeadline = (Get-Date).AddSeconds(150)
-				while ((Get-Date) -lt $actDeadline -and -not $actGame.HasExited)
-				{
-					$actText = Read-SharedText $logFile
-					if ($actText -match 'CHECK\|run complete\|') { $actFinished = $true; break }
-					if ($actText -match 'Invalid VRAM')
-					{
-						Start-Sleep -Milliseconds 800
-						Save-ScreenPicture (Join-Path $checksDir ("last_logs\" + $act.Id + "-error.png"))
-						break
-					}
-					if (-not $actShot -and $actText -match 'diag level\|PASS\|[^\r\n]* split 1')
-					{
-						$actShot = Save-GameScreenshot $actGame (Join-Path $checksDir ("last_logs\" + $act.Id + "-roaming.png"))
-					}
-					Start-Sleep -Milliseconds 300
-				}
-				$actLog = Read-SharedText $logFile
-				Stop-StartedProcesses
-
-				$actMatch = [regex]::Match($actLog, 'CHECK\|split screen\|(PASS|FAIL)\|(.*)')
-				$actErrors = @([regex]::Matches($actLog, '(?im)^.*(Invalid VRAM access|Script assertion failed|Caused during|compile error|Unable to resolve|Failed to load).*$') | ForEach-Object { $_.Value.Trim() })
-				if ($actMatch.Success)
-				{
-					$actPassed = ($actMatch.Groups[1].Value -eq "PASS") -and ($actErrors.Count -eq 0)
-					$actDetail = $actMatch.Groups[2].Value
-					if ($actErrors.Count -gt 0) { $actDetail = $actErrors[0] + " -- " + $actDetail }
-				}
-				else
-				{
-					$actPassed = $false
-					$actDetail = $(if ($actErrors.Count -gt 0) { $actErrors[0] } elseif (-not $actFinished) { "the game did not finish (an error window?)" } else { "no result reported" })
-				}
-				$actTitle = $(if ($act.Boss) { "Boss arena in " + $act.Name + " is one shared screen, player 2 keeps playing" } else { "Split screen in " + $act.Name })
-				Add-Result $act.Id $actTitle $actPassed $actDetail
-				if (-not $act.Boss) {
-					foreach ($contract in @(@{ Name='boss screen contract'; Id='B'; Title='Encounter input switches to shared screen' }, @{ Name='resume screen contract'; Id='R'; Title='Roaming view resumes after encounter input clears' }, @{ Name='render capture'; Id='P'; Title='Engine framebuffer captured' })) {
-						$contractMatch = [regex]::Match($actLog, ('CHECK\|' + [regex]::Escape($contract.Name) + '\|(PASS|FAIL)\|(.*)'))
-						Add-Result ($act.Id + $contract.Id) ($act.Name + ': ' + $contract.Title) ($contractMatch.Success -and $contractMatch.Groups[1].Value -eq 'PASS') $(if ($contractMatch.Success) { $contractMatch.Groups[2].Value } else { 'not reported by the game' })
-					}
-				}
-				# Each act's own game log (the diagnostics every half second are in it)
-				$actLogFolder = Join-Path $checksDir "last_logs"
-				New-Item -ItemType Directory -Force -Path $actLogFolder | Out-Null
-				Set-Content -Path (Join-Path $actLogFolder ($act.Id + "-logfile.txt")) -Value $actLog -Encoding utf8
-			}
-			}
-
-			if ((Wants 'QG') -or (@($Only | Where-Object { $_ -match '^QG\d\d$' }).Count -gt 0))
-			{
-				Write-Step 'QG. Four-player view coverage in every act (shared-camera fallback where needed)'
-				$quadTargets = @(
-					@{ Id='QG01'; Code='0x0000'; Name='Angel Island 1'; End=2200 }, @{ Id='QG02'; Code='0x0001'; Name='Angel Island 2' },
-					@{ Id='QG03'; Code='0x0100'; Name='Hydrocity 1' }, @{ Id='QG04'; Code='0x0101'; Name='Hydrocity 2'; End=1400; TeleportX='0x0d00'; TeleportY='0x0400' },
-					@{ Id='QG05'; Code='0x0200'; Name='Marble Garden 1' }, @{ Id='QG06'; Code='0x0201'; Name='Marble Garden 2' },
-					@{ Id='QG07'; Code='0x0300'; Name='Carnival Night 1' }, @{ Id='QG08'; Code='0x0301'; Name='Carnival Night 2' },
-					@{ Id='QG09'; Code='0x0400'; Name='Flying Battery 1' }, @{ Id='QG10'; Code='0x0401'; Name='Flying Battery 2' },
-					@{ Id='QG11'; Code='0x0500'; Name='IceCap 1'; End=2200 }, @{ Id='QG12'; Code='0x0501'; Name='IceCap 2' },
-					@{ Id='QG13'; Code='0x0600'; Name='Launch Base 1' }, @{ Id='QG14'; Code='0x0601'; Name='Launch Base 2' },
-					@{ Id='QG15'; Code='0x0700'; Name='Mushroom Hill 1' }, @{ Id='QG16'; Code='0x0701'; Name='Mushroom Hill 2' },
-					@{ Id='QG17'; Code='0x0800'; Name='Sandopolis 1' }, @{ Id='QG18'; Code='0x0801'; Name='Sandopolis 2' },
-					@{ Id='QG19'; Code='0x0900'; Name='Lava Reef 1' }, @{ Id='QG20'; Code='0x0901'; Name='Lava Reef 2' },
-					@{ Id='QG21'; Code='0x0a00'; Name='Sky Sanctuary' }, @{ Id='QG22'; Code='0x0b00'; Name='Death Egg 1' },
-					@{ Id='QG23'; Code='0x0b01'; Name='Death Egg 2' }, @{ Id='QG24'; Code='0x1601'; Name='Hidden Palace' }
-				)
-				$quadActFilter = @($Only | Where-Object { $_ -match '^QG\d\d$' })
-				foreach ($act in $quadTargets)
-				{
-					if ($quadActFilter.Count -gt 0 -and -not ($quadActFilter -contains $act.Id)) { continue }
-					$quadActTarget = Join-Path $appdata 'mods\ActHarness'
-					if (Test-Path $quadActTarget) { Remove-Item -LiteralPath $quadActTarget -Recurse -Force }
-					Copy-Item (Join-Path $checksDir 'harness\ActHarness') $quadActTarget -Recurse
-					$quadActMain = Join-Path $quadActTarget 'scripts\main.lemon'
-					$quadActText = (Get-Content -Raw $quadActMain).Replace('constant bool QUAD_ACT_TEST = false', 'constant bool QUAD_ACT_TEST = true').Replace('__ZONE_ACT__', $act.Code).Replace('__EXPECT_SPLIT__', $(if ($act.Boss) { '0' } else { '1' })).Replace('__END_FRAME__', $(if ($act.End) { [string]$act.End } else { '560' })).Replace('__TELEPORT_ON__', $(if ($act.TeleportX) { '1' } else { '0' })).Replace('__TELEPORT_X__', $(if ($act.TeleportX) { $act.TeleportX } else { '0' })).Replace('__TELEPORT_Y__', $(if ($act.TeleportY) { $act.TeleportY } else { '0' }))
-					Set-Content -Path $quadActMain -Value $quadActText -Encoding utf8 -NoNewline
-					Set-ActiveMods @('ActHarness', 'DropInCoop')
-					$configText = $savedConfigText.Replace('"StartPhase": "2"', '"StartPhase": "3"')
-					$configText = [regex]::Replace($configText, '(?m)^(\s*)"LoadSaveState": "([^"]*)",', '$1//"LoadSaveState": "$2",')
-					Set-Content -Path $configPath -Value $configText -Encoding utf8
-					Remove-Item $logFile -ErrorAction SilentlyContinue
-					Stop-StartedProcesses
-					$quadActGame = Start-GameProcess @{ 'S3AIR_CHECK_CAPTURE_DIR' = (Join-Path $checksDir 'last_logs'); 'S3AIR_CHECK_CAPTURE_PREFIX' = $act.Id }
-					$quadActFinished = Wait-Until { (Read-SharedText $logFile) -match 'CHECK\|run complete\||Invalid VRAM|Script assertion failed|Script compile error|Unable to resolve identifier' -or $quadActGame.HasExited } 180
-					$quadActLog = Read-SharedText $logFile
-					Stop-StartedProcesses
-					Set-Content -Path (Join-Path $checksDir ('last_logs\' + $act.Id + '-logfile.txt')) -Value $quadActLog -Encoding utf8
-					$quadActMatch = [regex]::Match($quadActLog, 'CHECK\|split screen\|(PASS|FAIL)\|(.*)')
-					$quadActErrors = [regex]::Match($quadActLog, '(?im)^.*(Invalid VRAM access|Script assertion failed|compile error|Unable to resolve|Failed to load).*$')
-					$quadActPassed = $quadActMatch.Success -and $quadActMatch.Groups[1].Value -eq 'PASS' -and -not $quadActErrors.Success
-					$quadActDetail = if ($quadActErrors.Success) { $quadActErrors.Value } elseif ($quadActMatch.Success) { $quadActMatch.Groups[2].Value } elseif (-not $quadActFinished) { 'four-player scene run did not finish' } else { 'four-player scene result missing' }
-					Add-Result $act.Id ('Four-player scene: ' + $act.Name) $quadActPassed $quadActDetail
-					if ($quadActMatch.Success -and $quadActMatch.Groups[2].Value -match 'quad 1 req 1 players 4 frames \d+ seen 1')
-					{
-						$quadImage = Join-Path $checksDir ('last_logs\' + $act.Id + '-roaming.bmp')
-						$quadPixels = Get-QuadCaptureStats $quadImage
-						$quadPicturePassed = $null -ne $quadPixels -and @($quadPixels.Quadrants | Where-Object { $_ -lt 200 }).Count -eq 0
-						Add-Result ($act.Id + 'V') ($act.Name + ': four rendered quadrants') $quadPicturePassed $(if ($null -ne $quadPixels) { $quadPixels.Quadrants -join '/' } else { 'missing framebuffer capture' })
-					}
-				}
-			}
-
-			if (Wants 'Z')
-			{
-				Write-Step 'Z. AIZ zip line remains loaded and rendered in P2-only view'
-				$ziplineTarget = Join-Path $appdata 'mods\ActHarness'
-				if (Test-Path -LiteralPath $ziplineTarget) { Remove-Item -LiteralPath $ziplineTarget -Recurse -Force }
-				Copy-Item (Join-Path $checksDir 'harness\ActHarness') $ziplineTarget -Recurse
-				$ziplineMain = Join-Path $ziplineTarget 'scripts\main.lemon'
-				$ziplineText = (Get-Content -Raw $ziplineMain).Replace('constant bool ZIPLINE_TEST = false', 'constant bool ZIPLINE_TEST = true').Replace('__ZONE_ACT__', '0x0000').Replace('__EXPECT_SPLIT__', '1').Replace('__END_FRAME__', '4500').Replace('__TELEPORT_ON__', '0').Replace('__TELEPORT_X__', '0').Replace('__TELEPORT_Y__', '0')
-				Set-Content -Path $ziplineMain -Value $ziplineText -Encoding utf8 -NoNewline
-				Set-ActiveMods @('ActHarness', 'DropInCoop')
-				$configText = $savedConfigText.Replace('"StartPhase": "2"', '"StartPhase": "3"')
-				$configText = [regex]::Replace($configText, '(?m)^(\s*)"LoadSaveState": "([^"]*)",', '$1//"LoadSaveState": "$2",')
-				Set-Content -Path $configPath -Value $configText -Encoding utf8
-				Remove-Item $logFile -ErrorAction SilentlyContinue
-				Stop-StartedProcesses
-				$ziplineGame = Start-GameProcess @{ 'S3AIR_CHECK_CAPTURE_DIR' = (Join-Path $checksDir 'last_logs'); 'S3AIR_CHECK_CAPTURE_PREFIX' = 'Z1' }
-				$ziplineFinished = Wait-Until { (Read-SharedText $logFile) -match 'CHECK\|run complete\||Invalid VRAM|Script assertion failed|Script compile error|Unable to resolve identifier' -or $ziplineGame.HasExited } 180
-				$ziplineLog = Read-SharedText $logFile
-				Stop-StartedProcesses
-				Set-Content -Path (Join-Path $checksDir 'last_logs\Z1-logfile.txt') -Value $ziplineLog -Encoding utf8
-				$ziplineErrors = [regex]::Match($ziplineLog, '(?im)^.*(Invalid VRAM access|Script assertion failed|compile error|Unable to resolve|Failed to load).*$')
-				$ziplineMatch = [regex]::Match($ziplineLog, 'CHECK\|zipline p2-only view\|(PASS|FAIL)\|(.*)')
-				$ziplinePassed = $ziplineMatch.Success -and $ziplineMatch.Groups[1].Value -eq 'PASS' -and -not $ziplineErrors.Success
-				$ziplineDetail = if ($ziplineErrors.Success) { $ziplineErrors.Value } elseif ($ziplineMatch.Success) { $ziplineMatch.Groups[2].Value } elseif (-not $ziplineFinished) { 'zip-line scene did not finish' } else { 'zip-line result missing' }
-				Add-Result 'Z1' 'AIZ zip-line objects render in P2 view while outside P1 view' $ziplinePassed $ziplineDetail
-				$captureMatch = [regex]::Match($ziplineLog, 'CHECK\|zipline framebuffer\|(PASS|FAIL)\|(.*)')
-				Add-Result 'Z1V' 'Engine framebuffer captured with P2 centered on the zip line' ($captureMatch.Success -and $captureMatch.Groups[1].Value -eq 'PASS') $(if ($captureMatch.Success) { $captureMatch.Groups[2].Value } else { 'framebuffer capture was not reported' })
-			}
 		}
 	}
 	finally

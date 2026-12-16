@@ -19,7 +19,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $allowedBranches = @("browser-multiplayer", "main")
 $identityName = "TrickerNoxics14"
 $identityMail = "96994462+TrickerNoxics14@users.noreply.github.com"		# the public GitHub noreply address of the owner (it is in every commit of the repository)
-$coAuthor = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+$coAuthor = "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
 $remoteRegex = '^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+?(\.git)?$'
 $guardScript = Join-Path $PSScriptRoot "web_leak_guard.ps1"
 

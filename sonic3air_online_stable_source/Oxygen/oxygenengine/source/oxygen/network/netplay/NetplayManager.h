@@ -29,6 +29,7 @@ class NetplayManager : public ConnectionListenerInterface, public SingleInstance
 public:
 	static const uint16 DEFAULT_HOST_PORT = 28840;
 	static const uint32 ROLE_ADDRESS = 0x8fff00;	// Shared memory address that tells the scripts about the online role of this computer
+	static const uint32 PLAYER_MASK_ADDRESS = 0x8fff5a;	// Shared memory bitmask of connected player slots, updated with each synchronized input frame
 
 public:
 	NetplayManager();
@@ -43,6 +44,8 @@ public:
 
 	// Text describing the active mods, in order and with versions (both players need the same ones)
 	static std::string getActiveModsInfo();
+	static uint32 getNetplayBuildVersion();
+	static uint64 getActiveModsDependencySignature();
 
 	// Fingerprint of the current game state, to find out whether two games are still identical
 	static uint32 computeStateHash(uint32 frameNumber = 0);
@@ -104,7 +107,7 @@ public:
 	LobbyServerState getLobbyServerState() const;		// What the menu says about the lobby server (NOT_SET means that nobody configured one)
 	void setLobbyDirectoryInUse(bool inUse);			// The online menu is open: keep the directory connection (it also stays while a lobby is published)
 	bool isLobbyServerAddressUsable() const;			// The setting is a name or address that can be used (it says nothing about the server answering)
-	std::string getCompatibilityKey();					// Short text that is equal for games that can play together (version and mods); cached a few seconds
+	std::string getCompatibilityKey(bool allowCached = false);					// Short text that is equal for games that can play together (version and mods); publication may reuse an inventory-checked key
 
 	// Publishing the lobby that this game hosts (call after setupAsHost): the lobby server then lists it (if "isPublic") and issues its 6 digit code
 	void startPublishingLobby(bool isPublic, const std::string& lobbyName);
@@ -154,6 +157,7 @@ public:
 	// The picks that were fixed when the game started, identical on every computer. They are written to the shared memory every frame while a netplay game runs
 	// (PICKS_ADDRESS: u8 "valid", then four times a low byte and a high byte), which is where the game scripts read them.
 	static const uint32 PICKS_ADDRESS = 0x8fff50;
+	void setSessionPlayerMask(uint8 mask);
 	bool setSessionCharacters(const uint16 picks[4], bool strict = false, std::string* outProblem = nullptr);	// Strict: used exactly as they are or refused (false + reason); not strict: made valid here, false if something had to be replaced
 	void clearSessionCharacters();
 	inline bool hasSessionCharacters() const  { return mSessionCharactersValid; }
@@ -245,4 +249,5 @@ private:
 	std::string mCompatCache;
 	uint32 mCompatCacheTicks = 0;
 	bool mCompatCacheValid = false;
+	std::string mCompatInventory;
 };

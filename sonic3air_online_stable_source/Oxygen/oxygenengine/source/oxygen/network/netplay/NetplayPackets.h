@@ -17,7 +17,7 @@ struct StartGamePacket : public highlevel::PacketBase
 {
 	HIGHLEVEL_PACKET_DEFINE_PACKET_TYPE("StartGamePacket");
 
-	static const uint8 PACKET_VERSION = 5;
+	static const uint8 PACKET_VERSION = 7;
 	static const size_t MAX_BLOB_SIZE = 0x100000;		// Reading refuses larger sizes before anything gets allocated
 
 	uint8 mPacketVersion = PACKET_VERSION;
@@ -26,6 +26,8 @@ struct StartGamePacket : public highlevel::PacketBase
 	uint8 mGameMode = 0;
 	uint8 mPlayerIndex = 1;
 	uint32 mFirstFrameNumber = 0;
+	uint32 mTransferID = 0;  // Identifies a snapshot even when a transfer is retried at the same frame.
+	uint8 mPlayerMask = 1;								// Bit 0 is the host; set bits identify player slots occupied at this start/snapshot
 	uint64 mRNGState[4] = { 0 };
 	uint16 mCharacterPicks[4] = { NetplayLobby::CHARACTER_MENU, NetplayLobby::CHARACTER_TAILS, NetplayLobby::CHARACTER_KNUCKLES, NetplayLobby::CHARACTER_SONIC };		// The character of each player slot: fixed for this session
 
@@ -47,6 +49,8 @@ struct StartGamePacket : public highlevel::PacketBase
 		serializer.serialize(mGameMode);
 		serializer.serialize(mPlayerIndex);
 		serializer.serialize(mFirstFrameNumber);
+		serializer.serialize(mTransferID);
+		serializer.serialize(mPlayerMask);
 
 		for (int k = 0; k < 4; ++k)
 			serializer.serialize(mRNGState[k]);
@@ -65,18 +69,20 @@ struct JoinStateChunkPacket : public highlevel::PacketBase
 	HIGHLEVEL_PACKET_DEFINE_PACKET_TYPE("JoinStateChunkPacket");
 
 	uint32 mFrameNumber = 0;		// Frame number the state belongs to
+	uint32 mTransferID = 0;
 	uint32 mCompressedSize = 0;
 	uint32 mUncompressedSize = 0;
 	uint32 mOffset = 0;				// Offset of this chunk inside the compressed data
 	uint16 mLastInputs[4] = { 0 };	// Input state of the last frame, as the game compares it to the next frame's input
 	uint16 mScreenWidth = 0;		// Render resolution of the host (the game scripts depend on it)
 	uint16 mScreenHeight = 0;
-	static const size_t MAX_CHUNK_SIZE = 0xffff;		// A chunk carries 1000 bytes; larger sizes are refused before anything gets allocated
+	static const size_t MAX_CHUNK_SIZE = 1000;
 	std::vector<uint8> mData;
 
 	virtual void serializeContent(VectorBinarySerializer& serializer, uint8 protocolVersion) override
 	{
 		serializer.serialize(mFrameNumber);
+		serializer.serialize(mTransferID);
 		serializer.serialize(mCompressedSize);
 		serializer.serialize(mUncompressedSize);
 		serializer.serialize(mOffset);
@@ -288,10 +294,14 @@ struct JoinStateLoadedPacket : public highlevel::PacketBase
 	HIGHLEVEL_PACKET_DEFINE_PACKET_TYPE("JoinStateLoadedPacket");
 
 	uint32 mFrameNumber = 0;
+	uint32 mTransferID = 0;
+	uint32 mStateHash = 0;
 
 	virtual void serializeContent(VectorBinarySerializer& serializer, uint8 protocolVersion) override
 	{
 		serializer.serialize(mFrameNumber);
+		serializer.serialize(mTransferID);
+		serializer.serialize(mStateHash);
 	}
 };
 
@@ -306,6 +316,7 @@ struct GameStateIncrementPacket : public highlevel::PacketBase
 	uint8 mNumFrames = 0;
 	uint8 mNumPlayers = 0;
 	std::vector<uint16> mInputs;	// One input per player and frame (player inputs are packed together, forming one frame)
+	std::vector<uint8> mPlayerMasks;	// Player slot roster for each frame in mInputs; bit k means slot k is connected
 	uint32 mLastClientReceivedFrame = 0;
 
 	virtual void serializeContent(VectorBinarySerializer& serializer, uint8 protocolVersion) override
@@ -316,10 +327,15 @@ struct GameStateIncrementPacket : public highlevel::PacketBase
 		serializer.serialize(mNumPlayers);
 
 		if (serializer.isReading())
+		{
 			mInputs.resize(mNumFrames * mNumPlayers);
+			mPlayerMasks.resize(mNumFrames);
+		}
 
 		for (uint16& inputs : mInputs)
 			serializer.serialize(inputs);
+		for (uint8& playerMask : mPlayerMasks)
+			serializer.serialize(playerMask);
 
 		serializer.serialize(mLastClientReceivedFrame);
 	}
@@ -371,6 +387,7 @@ struct JoinAuthPacket : public highlevel::PacketBase
 	uint32 mClientNonce = 0;
 	uint64 mProof = 0;
 	uint8 mPreferredSlot = 0;	// The player slot (1 to 3) this friend had before a connection loss, or 0
+	uint8 mFeatures = 0;		// NetplayLobby::FRIEND_FEATURE_* of this friend (the last byte of the message); 0 = none, also from a version that sends no flags: it is not offered a Tails host
 	uint32 mClientToken = 0;	// Random number chosen once per run of the game: tells the host that it is the same player again (even from another address)
 	uint8 mLobbyProtocol = 0;	// NetplayLobby::LOBBY_PROTOCOL of this friend; 0 = a version without the field (the host refuses it as another version)
 
@@ -384,6 +401,10 @@ struct JoinAuthPacket : public highlevel::PacketBase
 			serializer.serialize(mLobbyProtocol);
 		else
 			mLobbyProtocol = 0;
+		if (!serializer.isReading() || serializer.getRemaining() >= 1)
+			serializer.serialize(mFeatures);
+		else
+			mFeatures = 0;
 	}
 };
 

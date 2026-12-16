@@ -8,7 +8,7 @@
 //
 // MODE: 0 = the stock layout of the ROM, scripted pad (golden, offline)       1 = synthetic layout, the runner clears the stage (golden)
 //       2 = synthetic layout, the runner touches a red sphere (golden)        3 = four runners: r0 fails, r1 clears, r2 never ends (timeout), r3 fails later
-//       4 = every runner fails (different times)                              5 = two runners, one clears and one fails, further friends never join
+//       4 = every runner fails (different times)                              5 = three occupied players: host fails, player 2 clears, player 3 clears
 //       6 = like 3 but the view of the failed player is cycled with scripted left/right presses
 //       7 = two runners, r0 fails, r1 never ends and its player sends no button at all (idleInput hook) (idle forfeit: the stage must end 30 s after the start, not after 7 minutes)
 //
@@ -55,6 +55,13 @@ function void scriptMainEntryPoint()
 function bool BSH.active()
 {
 	return u8[0x8f9f08] == 1
+}
+
+function bool BSH.hasRequiredPlayers(u8 partyCount, u8 requiredPlayers)
+{
+	// A spectator may be connected to the lobby without owning a Blue Sphere runner.
+	// Require enough co-op actors for the configured runners, but do not reject extra spectators.
+	return requiredPlayers <= 1 || partyCount >= requiredPlayers
 }
 
 function u8 BSH.h8(u32 offset)
@@ -222,6 +229,7 @@ function void BSH.setupLayouts()
 	{
 		BSH.setupRunner(0, 3, 12)
 		BSH.setupRunner(1, 4, 0)
+		BSH.setupRunner(2, 4, 0)
 	}
 	else if (BSH.MODE == 7)
 	{
@@ -365,7 +373,6 @@ function void UpdateGameObjects()
 	{
 		option.dropin.players = 4
 		option.dropin.require_join = 1
-		option.dropin.split = 1
 		option.dropin.p2_hurt = 1
 		option.dropin.idle_seconds = 0
 		System.setGlobalVariableValueByName("option.dropin.team_features", 1)
@@ -458,7 +465,7 @@ function void UpdateGameObjects()
 		if (bsh.entered == 0)
 		{
 			++bsh.level_frames
-			bool everybodyIn = (BSH.PLAYERS <= 1) || (DropIn.partyCount() == BSH.PLAYERS && dropin.joined)
+			bool everybodyIn = BSH.hasRequiredPlayers(DropIn.partyCount(), BSH.PLAYERS) && dropin.joined
 			if (global.level_started > 0 && everybodyIn)
 			{
 				if (bsh.ready_frame == 0)
@@ -535,6 +542,7 @@ function void BSH.unitChecks()
 	BSH.unit("bs unit roster1", BSMulti.rosterMaskFromFlags(false, false, false) == 1, "the host alone")
 	BSH.unit("bs unit roster2", BSMulti.rosterMaskFromFlags(true, false, true) == 11, "host, player 2 and 4")
 	BSH.unit("bs unit roster3", BSMulti.countBits(11) == 3 && BSMulti.numRunnersFromMask(5) == 3 && BSMulti.numRunnersFromMask(1) == 1, "counting")
+	BSH.unit("bs unit party gate", BSH.hasRequiredPlayers(2, 2) && BSH.hasRequiredPlayers(3, 2) && !BSH.hasRequiredPlayers(1, 2) && BSH.hasRequiredPlayers(1, 1), "two runners accept an extra spectator, but wait when a required runner is missing")
 
 	// The friends' score
 	BSH.unit("bs unit score1", BSMulti.scoreBonus(12, 0) == 5120, "12 rings and all rings: 120 + 5000")

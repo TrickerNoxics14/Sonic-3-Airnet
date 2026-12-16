@@ -10,6 +10,7 @@
 #include "oxygen/network/netplay/NetplayHost.h"
 #include "oxygen/network/netplay/NetplayManager.h"
 #include "oxygen/network/netplay/NetplayAuth.h"
+#include "oxygen/network/netplay/NetplaySyncLogic.h"
 #include "oxygen/network/EngineServerClient.h"
 #include "oxygen/application/Application.h"
 #include "oxygen/application/input/ControlsIn.h"
@@ -170,14 +171,15 @@ void NetplayHost::retireConnection(PlayerConnection* connection)
 		mJoinPhase = JoinPhase::NONE;
 	}
 
-	// A friend whose connection just broke (timeout) keeps its slot for a while, for its own address; whoever left on purpose or was kicked does not
+	// A friend whose transport broke keeps its slot for a while.
 	if (connection->mAuthenticated && !connection->mLeaving && connection->mPlayerIndex >= 1 && connection->mPlayerIndex < MAX_PLAYERS)
 	{
 		const NetConnection::DisconnectReason reason = connection->getDisconnectReason();
-		if (reason == NetConnection::DisconnectReason::TIMEOUT || reason == NetConnection::DisconnectReason::STALE)
+		if (reason == NetConnection::DisconnectReason::TIMEOUT || reason == NetConnection::DisconnectReason::STALE
+			|| reason == NetConnection::DisconnectReason::REMOTE_STATE_LOST)
 		{
 			mReservations.add(connection->mPlayerIndex, identityOf(*connection), connection->mName, connection->mCharacter);
-			RMX_LOG_INFO("Netplay host: player " << (int)(connection->mPlayerIndex + 1) << " (" << connection->mName << ") lost the connection, the slot is kept for a minute");
+			RMX_LOG_INFO("Netplay host: player " << (int)(connection->mPlayerIndex + 1) << " (" << connection->mName << ") lost the connection, the slot is reserved for reconnection");
 		}
 	}
 
@@ -202,6 +204,21 @@ int NetplayHost::getAuthenticatedCount() const
 	for (const PlayerConnection* connection : mPlayerConnections)
 		count += (nullptr != connection && connection->isActive()) ? 1 : 0;
 	return count;
+}
+
+uint8 NetplayHost::getPlayerMask(bool includeNotReady) const
+{
+	uint8 mask = 1; // The host always occupies slot zero.
+	for (const PlayerConnection* connection : mPlayerConnections)
+	{
+		if (nullptr == connection || !connection->isActive() || (!includeNotReady && !connection->mReadyForGame))
+			continue;
+		if (connection->mPlayerIndex >= 1 && connection->mPlayerIndex < MAX_PLAYERS)
+			mask |= (uint8)(1u << connection->mPlayerIndex);
+	}
+	if (includeNotReady && nullptr != mJoiningConnection && mJoiningConnection->isActive() && mJoiningConnection->mPlayerIndex >= 1 && mJoiningConnection->mPlayerIndex < MAX_PLAYERS)
+		mask |= (uint8)(1u << mJoiningConnection->mPlayerIndex);
+	return mask;
 }
 
 std::string NetplayHost::identityOf(const PlayerConnection& connection)
@@ -520,6 +537,7 @@ void NetplayHost::updateConnection(float deltaSeconds)
 				mJoiningConnection = connection;
 				mJoinPhase = JoinPhase::WAITING_FOR_FRAME_BOUNDARY;
 				mJoinTimer = 0.0f;
+				mJoinHashRetries = 0;
 				break;
 			}
 		}
@@ -609,6 +627,7 @@ void NetplayHost::startGame()
 		mJoiningConnection->mReadyForGame = false;
 		mJoinPhase = JoinPhase::WAITING_FOR_FRAME_BOUNDARY;
 		mJoinTimer = 0.0f;
+		mJoinHashRetries = 0;
 
 		mInputChecksum = rmx::startFNV1a_32();
 		mRegularInputChecksum = mInputChecksum;
@@ -621,10 +640,11 @@ void NetplayHost::startGame()
 	{
 		for (int k = 0; k < MAX_PLAYERS; ++k)
 			packet.mCharacterPicks[k] = mSessionPicks[k];
-		packet.mGameBuildVersion = EngineMain::getDelegate().getAppMetaData().mBuildVersionNumber;
+		packet.mGameBuildVersion = NetplayManager::getNetplayBuildVersion();
 		packet.mTransferMode = 0;
 		packet.mGameMode = 0;
 		packet.mFirstFrameNumber = 0;
+		packet.mPlayerMask = getPlayerMask(true);
 
 		// Write RNG state
 		const uint64* rngState = Application::instance().getSimulation().getSimulationState().getRandomNumberGenerator().accessState();
@@ -638,6 +658,7 @@ void NetplayHost::startGame()
 		const std::string modsInfo = NetplayManager::getActiveModsInfo();
 		packet.mActiveModsInfo.assign(modsInfo.begin(), modsInfo.end());
 	}
+	mNetplayManager.setSessionPlayerMask(packet.mPlayerMask);
 
 	// Send to players
 	for (PlayerConnection* connection : mPlayerConnections)
@@ -731,7 +752,12 @@ void NetplayHost::beginJoinTransfer(uint32 frameNumber)
 	}
 
 	mJoinUncompressedSize = (uint32)state.size();
+	mJoinScreenWidth = (uint16)VideoOut::instance().getScreenWidth();
+	mJoinScreenHeight = (uint16)VideoOut::instance().getScreenHeight();
 	mJoinFrameNumber = frameNumber;
+	if (++mJoinTransferID == 0)
+		++mJoinTransferID;
+	mJoinStateHash = NetplayManager::computeStateHash(frameNumber);
 	mJoinSentOffset = 0;
 	mJoinTimer = 0.0f;
 	for (int k = 0; k < 4; ++k)
@@ -741,10 +767,12 @@ void NetplayHost::beginJoinTransfer(uint32 frameNumber)
 	StartGamePacket packet;
 	for (int k = 0; k < MAX_PLAYERS; ++k)
 		packet.mCharacterPicks[k] = mSessionPicks[k];
-	packet.mGameBuildVersion = EngineMain::getDelegate().getAppMetaData().mBuildVersionNumber;
+	packet.mGameBuildVersion = NetplayManager::getNetplayBuildVersion();
 	packet.mTransferMode = 1;
 	packet.mGameMode = 0;
 	packet.mFirstFrameNumber = frameNumber;
+	packet.mTransferID = mJoinTransferID;
+	packet.mPlayerMask = getPlayerMask(true);
 	const uint64* rngState = simulation.getSimulationState().getRandomNumberGenerator().accessState();
 	for (int k = 0; k < 4; ++k)
 		packet.mRNGState[k] = rngState[k];
@@ -777,20 +805,21 @@ void NetplayHost::updateJoinTransfer(float deltaSeconds)
 		return;
 
 	// Send some more chunks (not all at once, to not flood the connection)
-	const uint32 CHUNK_SIZE = 1000;
+	const uint32 CHUNK_SIZE = NetplaySync::JOIN_CHUNK_SIZE;
 	for (int count = 0; count < 24 && mJoinSentOffset < mJoinCompressedState.size(); ++count)
 	{
 		const uint32 size = std::min<uint32>(CHUNK_SIZE, (uint32)mJoinCompressedState.size() - mJoinSentOffset);
 
 		JoinStateChunkPacket chunk;
 		chunk.mFrameNumber = mJoinFrameNumber;
+		chunk.mTransferID = mJoinTransferID;
 		chunk.mCompressedSize = (uint32)mJoinCompressedState.size();
 		chunk.mUncompressedSize = mJoinUncompressedSize;
 		chunk.mOffset = mJoinSentOffset;
 		for (int k = 0; k < 4; ++k)
 			chunk.mLastInputs[k] = mJoinLastInputs[k];
-		chunk.mScreenWidth = (uint16)VideoOut::instance().getScreenWidth();
-		chunk.mScreenHeight = (uint16)VideoOut::instance().getScreenHeight();
+		chunk.mScreenWidth = mJoinScreenWidth;
+		chunk.mScreenHeight = mJoinScreenHeight;
 		chunk.mData.assign(mJoinCompressedState.begin() + mJoinSentOffset, mJoinCompressedState.begin() + mJoinSentOffset + size);
 
 		mJoiningConnection->sendPacket(chunk, NetConnection::SendFlags::NONE);
@@ -852,9 +881,15 @@ void NetplayHost::onFrameUpdate(ControlsIn& controlsIn, uint32 frameNumber)
 		}
 
 		// Input delay: every player's input enters the game a few frames later, all by the same number (0 = no delay at all)
+		const uint8 playerMask = getPlayerMask(false);
+		for (int slot = 1; slot < MAX_PLAYERS; ++slot)
+			if (!NetplayLobby::playerMaskContains(playerMask, slot))
+				mDelayLine.clearSlot(slot);
 		const NetplayLobby::InputDelayLine::Frame usedInputs = mDelayLine.process(rawInputs);
 		for (int k = 0; k < MAX_PLAYERS; ++k)
 			newInputFrame.mInputsByPlayer[k] = usedInputs[k];
+		newInputFrame.mPlayerMask = playerMask;
+		mNetplayManager.setSessionPlayerMask(newInputFrame.mPlayerMask);
 		if (mDelayLogEnabled)
 		{
 			for (int k = 1; k < MAX_PLAYERS; ++k)
@@ -874,6 +909,7 @@ void NetplayHost::onFrameUpdate(ControlsIn& controlsIn, uint32 frameNumber)
 
 		// Checksum for debugging
 		mInputChecksum = rmx::addToFNV1a_32(mInputChecksum, reinterpret_cast<uint8*>(newInputFrame.mInputsByPlayer), sizeof(newInputFrame.mInputsByPlayer));
+		mInputChecksum = rmx::addToFNV1a_32(mInputChecksum, &newInputFrame.mPlayerMask, sizeof(newInputFrame.mPlayerMask));
 		if (frameNumber % 200 == 0)
 		{
 			mRegularInputChecksum = mInputChecksum;
@@ -916,6 +952,7 @@ void NetplayHost::onFrameUpdate(ControlsIn& controlsIn, uint32 frameNumber)
 	packet.mNumFrames = (uint8)numFrames;
 	packet.mFrameNumber = frameNumber;
 	packet.mInputs.resize(packet.mNumPlayers * packet.mNumFrames);
+	packet.mPlayerMasks.resize(packet.mNumFrames);
 
 	// Copy input data from players
 	{
@@ -923,6 +960,7 @@ void NetplayHost::onFrameUpdate(ControlsIn& controlsIn, uint32 frameNumber)
 		for (auto it = mInputHistory.rbegin(); it != mInputHistory.rend(); ++it)
 		{
 			uint16* input = &packet.mInputs[(numFrames - reverseFrameCount) * numPlayers];
+			packet.mPlayerMasks[numFrames - reverseFrameCount] = it->mPlayerMask;
 			for (int playerIndex = 0; playerIndex < (int)numPlayers; ++playerIndex)
 			{
 				*input = it->mInputsByPlayer[playerIndex];
@@ -1092,7 +1130,13 @@ uint16 NetplayHost::getCharacterOfSlot(int slot)
 	for (const PlayerConnection* connection : mPlayerConnections)
 		if (nullptr != connection && connection->isActive() && connection->mPlayerIndex == slot && connection->mCharacter != NetplayLobby::CHARACTER_NONE)
 			return connection->mCharacter;
-	return NetplayLobby::defaultCharacterForSlot(slot, mNetplayManager.getAvailableCharacters(), mNetplayManager.getConfiguredPartyExtraSlot(slot));
+	const NetplayLobby::CharacterList& list = mNetplayManager.getAvailableCharacters();
+	const int configured = mNetplayManager.getConfiguredPartyExtraSlot(slot);
+	// A slot that is held for a friend whose connection dropped still has that friend's pick: the picks can get locked while the friend is away
+	const uint16 held = mReservations.getCharacterOfSlot(slot);
+	if (held != NetplayLobby::CHARACTER_NONE && NetplayLobby::isCharacterAllowedForSlot(slot, held, list, configured))
+		return held;
+	return NetplayLobby::defaultCharacterForSlot(slot, list, configured);
 }
 
 bool NetplayHost::hasCharacterNotice(int slot) const
@@ -1568,8 +1612,24 @@ bool NetplayHost::onReceivedPacket(ReceivedPacketEvaluation& evaluation)
 				return false;
 
 			PlayerConnection& connection = static_cast<PlayerConnection&>(evaluation.mConnection);
-			if (mJoinPhase == JoinPhase::TRANSFERRING && &connection == mJoiningConnection && packet.mFrameNumber == mJoinFrameNumber)
+			if (mJoinPhase == JoinPhase::TRANSFERRING && &connection == mJoiningConnection &&
+				packet.mTransferID == mJoinTransferID && packet.mFrameNumber == mJoinFrameNumber)
 			{
+				if (!NetplaySync::matchesLoadedState(mJoinFrameNumber, mJoinStateHash, packet.mFrameNumber, packet.mStateHash))
+				{
+					RMX_LOG_INFO("Netplay host: loaded state hash mismatch at frame " << mJoinFrameNumber << ", retrying snapshot");
+					if (++mJoinHashRetries >= 3)
+					{
+						RMX_LOG_INFO("Netplay host: repeated state hash mismatch, aborting transfer");
+						abortJoinTransfer();
+					}
+					else
+					{
+						mJoinPhase = JoinPhase::WAITING_FOR_FRAME_BOUNDARY;
+						mJoinTimer = 0.0f;
+					}
+					return true;
+				}
 				RMX_LOG_INFO("Netplay host: client loaded the game state, resuming at frame " << mJoinFrameNumber);
 				connection.mReadyForGame = true;
 				connection.mLastReceivedFrameNumber = (mJoinFrameNumber > 0) ? (mJoinFrameNumber - 1) : 0;

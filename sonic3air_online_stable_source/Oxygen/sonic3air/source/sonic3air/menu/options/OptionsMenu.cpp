@@ -866,7 +866,11 @@ void OptionsMenu::render()
 								const GameMenuEntry& nextEntry = tab.mMenuEntries[nextLine];
 								if (nextEntry.getMenuEntryType() == TitleMenuEntry::MENU_ENTRY_TYPE || nextEntry.mData == option::_BACK)
 									break;
-								if (nextEntry.isFullyInteractable())
+								if (nextEntry.isFullyInteractable()
+#if defined(PLATFORM_WEB)
+									|| (nextEntry.isVisible() && nextEntry.mData == option::_CHECK_FOR_UPDATE)
+#endif
+								)
 								{
 									valid = true;
 									break;
@@ -1118,7 +1122,12 @@ void OptionsMenu::createOptionMenuEntry(GameMenuEntries& entries, const OptionsC
 		case option::_CHECK_FOR_UPDATE:
 		{
 			// No release channel selector: the stock channels (stable, preview, test) mean nothing for the fork
-			entries.addEntry<UpdateCheckMenuEntry>().initEntry(setting.mName, option::_CHECK_FOR_UPDATE);
+			auto& entry = entries.addEntry<UpdateCheckMenuEntry>().initEntry(setting.mName, option::_CHECK_FOR_UPDATE);
+#if defined(PLATFORM_WEB)
+			entry.setInteractable(false);
+#else
+			(void)entry;
+#endif
 			break;
 		}
 

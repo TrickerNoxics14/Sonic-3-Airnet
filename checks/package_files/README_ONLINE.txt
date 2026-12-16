@@ -378,9 +378,8 @@ THREE / FOUR PLAYER PARTY MODE (experimental)
   gameplay; players 3 and 4 hold Down + Mode for two seconds to leave.
   Players who fall behind regroup at Sonic; extra players respawn near him.
   For online play, the host sets Maximum Players to 4 before starting a
-  four-player game; friends get slots 2, 3 and 4. This online build uses one
-  shared camera for three or four players (the four-view split screen of the
-  local mod is not part of it). Full routes, bosses, scripted transports and
+  four-player game; friends get slots 2, 3 and 4. With two players each sees
+  their own character; three or four players share one camera. Full routes, bosses, scripted transports and
   super/shield combinations are not fully checked yet.
 
 ONLINE RECONNECT

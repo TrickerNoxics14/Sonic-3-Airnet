@@ -85,6 +85,7 @@ public:
 	struct InputFrame
 	{
 		uint16 mInputsByPlayer[MAX_PLAYERS] = { 0 };
+		uint8 mPlayerMask = 1;
 	};
 
 public:
@@ -170,6 +171,7 @@ public:
 	bool takeReadyCheckFinished();						// True once after a ready check ended: the host can leave the lobby to pick the game
 
 private:
+	uint8 getPlayerMask(bool includeNotReady) const;
 	void sendPunchthroughPacket(ConnectingPlayer& player);
 	void handleJoinAuth(PlayerConnection& connection, const JoinAuthPacket& packet);
 	static std::string identityOf(const PlayerConnection& connection);		// Who this player is: its token, or its address if it sent none
@@ -255,7 +257,12 @@ private:
 	PlayerConnection* mJoiningConnection = nullptr;
 	std::vector<uint8> mJoinCompressedState;
 	uint32 mJoinUncompressedSize = 0;
+	uint16 mJoinScreenWidth = 0;
+	uint16 mJoinScreenHeight = 0;
 	uint32 mJoinFrameNumber = 0;
+	uint32 mJoinTransferID = 0;
+	uint32 mJoinStateHash = 0;
+	int mJoinHashRetries = 0;
 	uint32 mJoinSentOffset = 0;
 	uint16 mJoinLastInputs[4] = { 0 };
 	float mJoinTimer = 0.0f;

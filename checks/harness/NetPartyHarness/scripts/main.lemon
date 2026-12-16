@@ -2,6 +2,17 @@
 global u32 netparty.frame
 global bool netparty.monitorCloneTestDone
 global bool netparty.mechanicsTestDone
+global bool netparty.rosterSpawnTestDone
+global bool netparty.rosterSpawnTestExpired
+global bool netparty.player2RightSeen
+global bool netparty.player3LeftSeen
+global bool netparty.player4GroundedSeen
+global bool netparty.player4JumpSeen
+global bool netparty.independentInputResultDone
+global bool netparty.player4GroundedLastFrame
+global u16 netparty.player2RightWindow
+global u16 netparty.player3LeftWindow
+global u16 netparty.player4JumpWindow
 
 // Lemon globals are module-local at compile time. Read DropInCoop state through
 // the runtime name lookup so this separate development harness stays loadable.
@@ -186,6 +197,76 @@ function void NetParty.testOnlineBossPhase()
 	popAll()
 }
 
+function void NetParty.reportActorSync(u32 frame, u8 slot, u32 actor, u16 rings, u32 score, u8 lives)
+{
+	Checks.report("sync actor pose", 1, stringformat("f%08x p%d x%04x y%04x vx%04x vy%04x", frame, slot + 1, u16[actor + 0x10], u16[actor + 0x14], u16[actor + 0x18], u16[actor + 0x1a]))
+	Checks.report("sync actor state", 1, stringformat("f%08x p%d st%02x ch%02x fl%02x cf%02x", frame, slot + 1, u8[actor + 5], u8[actor + 0x38], u8[actor + 0x2a], u8[actor + 0x2e]))
+	Checks.report("sync actor stats", 1, stringformat("f%08x p%d r%04x s%08x l%02x", frame, slot + 1, rings, score, lives))
+}
+
+function void NetParty.checkIndependentInputs()
+{
+	u32 player3 = DropIn.partyPlayer(2)
+	u32 player4 = DropIn.partyPlayer(3)
+	bool actorsDistinct = player3 != 0 && player4 != 0 && DropIn.P1 != DropIn.P2 && DropIn.P1 != player3 && DropIn.P1 != player4 && DropIn.P2 != player3 && DropIn.P2 != player4 && player3 != player4
+	u16 input2 = Input.getController(1)
+	u16 input3 = Input.getController(2)
+	u16 input4 = Input.getController(3)
+	u16 previous2 = Input.getControllerPrevious(1)
+	u16 previous3 = Input.getControllerPrevious(2)
+	u16 previous4 = Input.getControllerPrevious(3)
+	bool player4Grounded = (u8[player4 + 0x2a] & char.flag.IN_AIR) == 0
+	if (actorsDistinct && (input2 & 0x0008) != 0 && (previous2 & 0x0008) == 0)
+		netparty.player2RightWindow = 120
+	if (actorsDistinct && netparty.player2RightWindow > 0)
+	{
+		if ((input2 & 0x0008) != 0 && s16[DropIn.P2 + 0x18] > 0)
+		{
+			netparty.player2RightSeen = true
+			netparty.player2RightWindow = 0
+		}
+		else
+			--netparty.player2RightWindow
+	}
+	if (actorsDistinct && (input3 & 0x0004) != 0 && (previous3 & 0x0004) == 0)
+		netparty.player3LeftWindow = 120
+	if (actorsDistinct && netparty.player3LeftWindow > 0)
+	{
+		if ((input3 & 0x0004) != 0 && s16[player3 + 0x18] < 0)
+		{
+			netparty.player3LeftSeen = true
+			netparty.player3LeftWindow = 0
+		}
+		else
+			--netparty.player3LeftWindow
+	}
+	if (actorsDistinct && input4 == 0 && player4Grounded)
+		netparty.player4GroundedSeen = true
+	if (actorsDistinct && netparty.player4GroundedLastFrame && netparty.player4GroundedSeen && (input4 & 0x0010) != 0 && (previous4 & 0x0010) == 0)
+		netparty.player4JumpWindow = 120
+	if (actorsDistinct && netparty.player4JumpWindow > 0)
+	{
+		if ((input4 & 0x0010) != 0 && !player4Grounded && s16[player4 + 0x1a] < 0)
+		{
+			netparty.player4JumpSeen = true
+			netparty.player4JumpWindow = 0
+		}
+		else
+			--netparty.player4JumpWindow
+	}
+	netparty.player4GroundedLastFrame = player4Grounded
+	if (!netparty.independentInputResultDone && actorsDistinct && netparty.player2RightSeen && netparty.player3LeftSeen && netparty.player4JumpSeen)
+	{
+		netparty.independentInputResultDone = true
+		Checks.report("independent actor input", 1, "distinct 1 p2-right-edge 1 p3-left-edge 1 p4-grounded-jump-edge 1")
+	}
+	else if (!netparty.independentInputResultDone && netparty.frame >= 6000)
+	{
+		netparty.independentInputResultDone = true
+		Checks.report("independent actor input", 0, stringformat("distinct %d right %d left %d jump %d", actorsDistinct, netparty.player2RightSeen, netparty.player3LeftSeen, netparty.player4JumpSeen))
+	}
+}
+
 function void UpdateGameObjects()
 {
 	++netparty.frame
@@ -193,13 +274,37 @@ function void UpdateGameObjects()
 	{
 		option.dropin.players = 4
 		option.dropin.require_join = 1
-		option.dropin.split = 1
 		option.dropin.p2_hurt = 1
 		option.dropin.idle_seconds = 0
 		NetParty.set8("option.dropin.team_features", 1)
 		NetParty.set8("option.dropin.team_moves", 1)
 	}
 	base.UpdateGameObjects()
+	if (netparty.frame % 30 == 0 && DropIn.partyCount() == 4 && dropin.joined && u8[DropIn.PLAYER_MASK_ADDRESS] == 0x0f)
+	{
+		NetParty.reportActorSync(global.framecounter, 0, DropIn.P1, ring_counter, player.score, lives_counter)
+		NetParty.reportActorSync(global.framecounter, 1, DropIn.P2, ring_counter.player2, player2.score, lives_counter)
+		NetParty.reportActorSync(global.framecounter, 2, DropIn.partyPlayer(2), dropin.rings3, dropin.score3, dropin.lives3)
+		NetParty.reportActorSync(global.framecounter, 3, DropIn.partyPlayer(3), dropin.rings4, dropin.score4, dropin.lives4)
+	}
+	if (DropIn.net() && DropIn.partyCount() == 4 && dropin.joined && u8[DropIn.PLAYER_MASK_ADDRESS] == 0x0f)
+		NetParty.checkIndependentInputs()
+	if (!netparty.rosterSpawnTestDone && !netparty.rosterSpawnTestExpired)
+	{
+		u8 roster = u8[DropIn.PLAYER_MASK_ADDRESS]
+		bool allPlayersPresent = DropIn.partyCount() == 4 && dropin.joined && DropIn.partyPlayer(2) != 0 && DropIn.partyPlayer(3) != 0 && roster == 0x0f
+		bool allFriendsIdle = Input.getController(1) == 0 && Input.getController(2) == 0 && Input.getController(3) == 0
+		if (allPlayersPresent && allFriendsIdle)
+		{
+			netparty.rosterSpawnTestDone = true
+			Checks.report("idle network roster", 1, stringformat("mask %02x players %d joined %d input %04x%04x%04x", roster, DropIn.partyCount(), dropin.joined, Input.getController(1), Input.getController(2), Input.getController(3)))
+		}
+		else if (netparty.frame >= 720)
+		{
+			netparty.rosterSpawnTestExpired = true
+			Checks.report("idle network roster", 0, stringformat("mask %02x players %d joined %d input %04x%04x%04x", roster, DropIn.partyCount(), dropin.joined, Input.getController(1), Input.getController(2), Input.getController(3)))
+		}
+	}
 	if (!netparty.monitorCloneTestDone && DropIn.partyCount() == 4 && global.framecounter >= 600 && global.framecounter % 120 == 0)
 	{
 		netparty.monitorCloneTestDone = true

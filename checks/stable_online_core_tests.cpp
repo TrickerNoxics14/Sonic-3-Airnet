@@ -6,6 +6,7 @@
 #include "oxygen/network/netplay/NetplayServerDefaults.h"
 #include "oxygen/network/netplay/NetplayPackets.h"
 #include "oxygen/network/netplay/NetplayStallLogic.h"
+#include "oxygen/network/netplay/NetplaySyncLogic.h"
 #include "oxygen/platform/DirectoryOpenLogic.h"
 #include "oxygen_netcore/network/Sockets.h"
 #include "oxygen_netcore/network/ConnectionListener.h"
@@ -288,6 +289,48 @@ namespace
 		report("failure reasons: every reason has its own name and plain-language message, and offers a retry (except being kicked: the host removed you)", allDescribed && std::string(getMessage(Reason::NONE)).empty() && !isRetryable(Reason::NONE));
 	}
 
+	void runJoinStateTests()
+	{
+		using namespace NetplaySync;
+		report("join chunks: accept full chunks and final remainder",
+			isValidJoinChunk(2001, 0, 1000) && isValidJoinChunk(2001, 1000, 1000)
+			&& isValidJoinChunk(2001, 2000, 1) && isValidJoinChunk(2000, 1000, 1000));
+		report("join chunks: reject invalid layout",
+			!isValidJoinChunk(0, 0, 0) && !isValidJoinChunk(2001, 1, 1000)
+			&& !isValidJoinChunk(2000, 2000, 0) && !isValidJoinChunk(2001, 1000, 999)
+			&& !isValidJoinChunk(2001, 2000, 2) && !isValidJoinChunk(2001, 2000, 0)
+			&& !isValidJoinChunk(2001, 0xffffffffu, 1000));
+		report("loaded state: require both frame and hash",
+			matchesLoadedState(42, 123, 42, 123) && !matchesLoadedState(42, 123, 43, 123)
+			&& !matchesLoadedState(42, 123, 42, 124));
+		{
+			JoinStateLoadedPacket original, decoded;
+			original.mFrameNumber = 42;
+			original.mTransferID = 0x12345678u;
+			original.mStateHash = 0x87654321u;
+			std::vector<uint8> bytes;
+			VectorBinarySerializer writer(false, bytes);
+			const bool written = original.serializePacket(writer, 1);
+			VectorBinarySerializer reader(true, bytes);
+			report("join loaded packet: frame, transfer ID and hash roundtrip",
+				written && decoded.serializePacket(reader, 1) && decoded.mFrameNumber == original.mFrameNumber
+				&& decoded.mTransferID == original.mTransferID && decoded.mStateHash == original.mStateHash);
+		}
+		{
+			StartGamePacket original, decoded;
+			original.mTransferMode = 1;
+			original.mFirstFrameNumber = 42;
+			original.mTransferID = 0xabcdef12u;
+			std::vector<uint8> bytes;
+			VectorBinarySerializer writer(false, bytes);
+			const bool written = original.serializePacket(writer, 1);
+			VectorBinarySerializer reader(true, bytes);
+			report("start game packet: snapshot transfer ID roundtrip",
+				written && decoded.serializePacket(reader, 1) && decoded.mTransferMode == original.mTransferMode
+				&& decoded.mFirstFrameNumber == original.mFirstFrameNumber && decoded.mTransferID == original.mTransferID);
+		}
+	}
+
 	void runPacketLimitTests()
 	{
 		{
@@ -473,6 +516,35 @@ namespace
 			report("lobby: changing the delay while playing only skips or repeats a frame (nothing is invented)", out[0] == 6 && afterLower[0] == 9 && afterRaise[0] == 9);
 		}
 
+		{
+			InputDelayLine line;
+			line.setDelay(3);
+			line.clearSlot(1);
+			for (int n = 0; n < 4; ++n)
+				line.process({ (uint16)(10 + n), 0x80, (uint16)(30 + n), 0x40 });
+			line.clearSlot(1);
+			line.clearSlot(-1);
+			line.clearSlot(InputDelayLine::NUM_PLAYERS);
+			bool preserved = true;
+			for (int n = 0; n < 3; ++n)
+			{
+				const auto out = line.process({ (uint16)(14 + n), 0x20, (uint16)(34 + n), 0x40 });
+				preserved &= out == InputDelayLine::Frame{ (uint16)(11 + n), 0, (uint16)(31 + n), 0x40 };
+			}
+			report("lobby: clearing a slot removes held inputs from buffered frames and preserves other slots", preserved);
+			const auto reused = line.process({ 17, 0x20, 37, 0x40 });
+			report("lobby: a reused slot receives only its new input after the delay", reused[1] == 0x20);
+		}
+		{
+			InputDelayLine line;
+			line.setDelay(0);
+			line.process({ 1, 2, 3, 4 });
+			line.clearSlot(0);
+			line.setDelay(1);
+			const auto out = line.process({ 5, 6, 7, 8 });
+			report("lobby: clearing the first slot at zero delay also clears history when delay increases", out == InputDelayLine::Frame{ 0, 2, 3, 4 });
+		}
+
 		// Reconnecting
 		{
 			SlotReservations reservations;
@@ -481,13 +553,17 @@ namespace
 			const bool found = reservations.findSlotFor("10.0.0.5", 0) == 2 && reservations.findSlotFor("10.0.0.9", 0) == 0;
 			reservations.add(3, "10.0.0.5", "Knux2");
 			const bool preferred = reservations.findSlotFor("10.0.0.5", 3) == 3 && reservations.findSlotFor("10.0.0.5", 2) == 2;
-			reservations.update(SLOT_RESERVATION_SECONDS - 1.0f);
-			const bool stillThere = reservations.isReservedForOther(2, "10.0.0.9");
-			reservations.update(2.0f);
-			const bool expired = !reservations.isReservedForOther(2, "10.0.0.9") && reservations.getItems().empty();
+			reservations.remove(3);
+			reservations.update(60.0f);
+			const bool afterMinute = reservations.findSlotFor("10.0.0.5", 0) == 2;
+			reservations.update(59.0f);
+			const bool beforeExpiry = reservations.isReservedForOther(2, "10.0.0.9");
+			reservations.update(1.0f);
+			const bool expired = reservations.getItems().empty();
+			report("lobby: reconnect reservations last exactly 120 seconds", SLOT_RESERVATION_SECONDS == 120.0f && afterMinute && beforeExpiry && expired);
 			reservations.add(1, "a", "x");
 			reservations.remove(1);
-			report("lobby: a dropped friend's slot is kept for its own address for a minute, then free again", reserved && found && preferred && stillThere && expired && reservations.getItems().empty());
+			report("lobby: slot ownership and preferred reconnect slot", reserved && found && preferred && reservations.getItems().empty());
 		}
 		{
 			KickBlockList blocked;
@@ -735,6 +811,28 @@ namespace
 		return packet.serializePacket(reader, 1);
 	}
 
+	// The join message exactly as the versions 1.3.0 to 1.3.5 read it (no friend flags): what a host of those versions makes of the bytes a newer friend sends
+	struct JoinAuthPacketOfOlderVersions : public highlevel::PacketBase
+	{
+		uint32 getPacketType() const override { return 0x4a4f4c44; }
+		uint32 mClientNonce = 0;
+		uint64 mProof = 0;
+		uint8 mPreferredSlot = 0;
+		uint32 mClientToken = 0;
+		uint8 mLobbyProtocol = 0;
+		void serializeContent(VectorBinarySerializer& serializer, uint8) override
+		{
+			serializer.serialize(mClientNonce);
+			serializer.serialize(mProof);
+			serializer.serialize(mPreferredSlot);
+			serializer.serialize(mClientToken);
+			if (!serializer.isReading() || serializer.getRemaining() >= 1)
+				serializer.serialize(mLobbyProtocol);
+			else
+				mLobbyProtocol = 0;
+		}
+	};
+
 	void runCharacterTests()
 	{
 		using namespace NetplayLobby;
@@ -775,6 +873,42 @@ namespace
 			report("characters: two players may pick the same character (Sonic and Sonic, Knuckles and Knuckles)",
 				isCharacterAllowedForSlot(0, CHARACTER_SONIC, stockOnly) && isCharacterAllowedForSlot(1, CHARACTER_SONIC, stockOnly) && isCharacterAllowedForSlot(2, CHARACTER_SONIC, stockOnly) && isCharacterAllowedForSlot(3, CHARACTER_SONIC, stockOnly) &&
 				isCharacterAllowedForSlot(2, CHARACTER_KNUCKLES, stockOnly) && isCharacterAllowedForSlot(3, CHARACTER_KNUCKLES, stockOnly));
+		}
+
+		// The seat swap: the host may be Tails (the game's second character) if every friend can handle it; then player 2 plays the main character of the game
+		{
+			const uint16 TAILS = CHARACTER_TAILS;
+			report("characters: the host can be Tails only where that is allowed (every friend supports the seat swap): not by default, not when a friend does not",
+				isCharacterAllowedForSlot(0, TAILS, stockOnly, 0, CHARACTER_NONE, true) && !isCharacterAllowedForSlot(0, TAILS, stockOnly, 0, CHARACTER_NONE, false) && !isCharacterAllowedForSlot(0, TAILS, stockOnly));
+			const std::vector<uint16> hostTailsChoices = getChoicesForSlot(1, withExtras, 0, TAILS, true);
+			report("characters: with a Tails host, player 2 plays Sonic or Knuckles (the main character): no Tails, no extra character, Sonic by default",
+				hostTailsChoices == std::vector<uint16>({ CHARACTER_SONIC, CHARACTER_KNUCKLES }) && defaultCharacterForSlot(1, withExtras, 0, TAILS, true) == CHARACTER_SONIC &&
+				!isCharacterAllowedForSlot(1, TAILS, withExtras, 0, TAILS, true) && !isCharacterAllowedForSlot(1, makeExtraCharacter(201), withExtras, 0, TAILS, true));
+			report("characters: with any other host pick, player 2 keeps its old choices (Tails first, Sonic, Knuckles, then the extras)",
+				getChoicesForSlot(1, withExtras, 0, CHARACTER_SONIC, true) == getChoicesForSlot(1, withExtras) && getChoicesForSlot(1, withExtras, 0, CHARACTER_MENU, true) == getChoicesForSlot(1, withExtras) &&
+				defaultCharacterForSlot(1, withExtras, 0, CHARACTER_KNUCKLES, true) == CHARACTER_TAILS);
+			bool samePartyChoices = true;
+			for (int slot = 2; slot <= 3; ++slot)
+				samePartyChoices = samePartyChoices && (getChoicesForSlot(slot, withExtras, 90, TAILS, true) == getChoicesForSlot(slot, withExtras, 90));
+			report("characters: players 3 and 4 are not affected by a Tails host (they are the extra bodies of the party mode, never Tails)",
+				samePartyChoices && !isCharacterAllowedForSlot(2, TAILS, withExtras, 0, TAILS, true) && !isCharacterAllowedForSlot(3, TAILS, withExtras, 0, TAILS, true));
+			report("characters: the host cycles game menu, Sonic, Knuckles, Tails and round again where Tails is allowed; without it Tails is skipped",
+				nextCharacterChoice(0, CHARACTER_KNUCKLES, 1, stockOnly, 0, CHARACTER_NONE, true) == TAILS && nextCharacterChoice(0, TAILS, 1, stockOnly, 0, CHARACTER_NONE, true) == CHARACTER_MENU &&
+				nextCharacterChoice(0, CHARACTER_MENU, -1, stockOnly, 0, CHARACTER_NONE, true) == TAILS && nextCharacterChoice(0, CHARACTER_KNUCKLES, 1, stockOnly) == CHARACTER_MENU);
+			bool adjusted = false;
+			const uint16 refused = sanitizeCharacterPick(1, TAILS, stockOnly, CHARACTER_SONIC, &adjusted, 0, TAILS, true);
+			report("characters: when the host is Tails, a friend's request for Tails is refused and the friend keeps what it had", refused == CHARACTER_SONIC && adjusted);
+			report("characters: when the host takes Tails, the pick of a friend who had Tails is fixed to the default (Sonic) by the same check",
+				sanitizeCharacterPick(1, TAILS, stockOnly, TAILS, &adjusted, 0, TAILS, true) == CHARACTER_SONIC && adjusted);
+			SessionCharacters tailsHost;
+			tailsHost.mPicks[0] = TAILS; tailsHost.mPicks[1] = CHARACTER_KNUCKLES; tailsHost.mPicks[2] = CHARACTER_SONIC; tailsHost.mPicks[3] = CHARACTER_KNUCKLES;
+			SessionCharacters twoTails = tailsHost;
+			twoTails.mPicks[1] = TAILS;
+			SessionCharacters oldRoles;		// the picks of old versions: game menu, Tails, Knuckles, Sonic
+			const int noConfigured[4] = { 0, 0, 0, 0 };
+			report("characters: the start picks of a Tails host are valid, two Tails are not, and the old roles stay valid",
+				tailsHost.isValid(stockOnly) && !twoTails.isValid(stockOnly) && oldRoles.isValid(stockOnly) &&
+				findUnusableSessionPick(tailsHost.mPicks, stockOnly, noConfigured) == -1 && findUnusableSessionPick(twoTails.mPicks, stockOnly, noConfigured) == 1 && findUnusableSessionPick(oldRoles.mPicks, stockOnly, noConfigured) == -1);
 		}
 
 		// With an extra-slot mod: its characters are offered to the friends, but only if they are installed
@@ -851,15 +985,19 @@ namespace
 			report("characters: requests are rate limited (a flood of 100 in 100 ms: about 8 pass), a normal player is never dropped, and it works again later", burstLimited && laterOk && normalAccepted == 20 && clockBack);
 		}
 
-		// Reconnecting: the slot keeps its pick for a minute
+		// Reconnecting: the slot keeps its pick until expiry
 		{
 			SlotReservations reservations;
 			reservations.add(2, "tokenA", "Knux", makeExtraCharacter(90));
 			reservations.add(3, "tokenB", "Sonic");
 			const bool kept = reservations.findCharacterFor(2, "tokenA") == makeExtraCharacter(90) && reservations.findCharacterFor(2, "tokenB") == CHARACTER_NONE &&
 							  reservations.findCharacterFor(3, "tokenB") == CHARACTER_NONE && reservations.findCharacterFor(1, "tokenA") == CHARACTER_NONE;
+			// The host asks by slot alone when it fixes the picks while the friend is away
+			const bool bySlot = reservations.getCharacterOfSlot(2) == makeExtraCharacter(90) && reservations.getCharacterOfSlot(3) == CHARACTER_NONE &&
+								reservations.getCharacterOfSlot(1) == CHARACTER_NONE;
 			reservations.update(SLOT_RESERVATION_SECONDS + 1.0f);
-			report("characters: a friend whose connection broke keeps its pick for the reservation of the slot (a minute), nobody else gets it", kept && reservations.findCharacterFor(2, "tokenA") == CHARACTER_NONE);
+			report("characters: a friend whose connection broke keeps its pick for the reservation of the slot (120 seconds), nobody else gets it", kept && reservations.findCharacterFor(2, "tokenA") == CHARACTER_NONE);
+			report("characters: the pick of a held slot is known by the slot alone while it is held, and gone with the reservation", bySlot && reservations.getCharacterOfSlot(2) == CHARACTER_NONE);
 		}
 
 		// The session picks that are fixed at the start
@@ -987,6 +1125,7 @@ namespace
 		{
 			StartGamePacket start;
 			start.mPlayerIndex = 2;
+			start.mPlayerMask = 0x0d; // Host, player three and player four are present; slot two is intentionally empty.
 			start.mCharacterPicks[0] = CHARACTER_KNUCKLES;
 			start.mCharacterPicks[1] = CHARACTER_SONIC;
 			start.mCharacterPicks[2] = makeExtraCharacter(90);
@@ -995,7 +1134,7 @@ namespace
 			const std::vector<uint8> bytes = writePacket(start);
 			StartGamePacket back;
 			const bool ok = readPacketBytes(back, bytes);
-			report("characters: the start message carries the fixed picks of the four players", ok && back.mCharacterPicks[0] == CHARACTER_KNUCKLES && back.mCharacterPicks[1] == CHARACTER_SONIC && back.mCharacterPicks[2] == makeExtraCharacter(90) && back.mCharacterPicks[3] == CHARACTER_SONIC && back.mPlayerIndex == 2 && back.mActiveModsInfo.size() == 2);
+			report("characters: the start message carries the fixed picks and occupied player slots", ok && back.mCharacterPicks[0] == CHARACTER_KNUCKLES && back.mCharacterPicks[1] == CHARACTER_SONIC && back.mCharacterPicks[2] == makeExtraCharacter(90) && back.mCharacterPicks[3] == CHARACTER_SONIC && back.mPlayerIndex == 2 && back.mPlayerMask == 0x0d && back.mActiveModsInfo.size() == 2);
 			std::vector<uint8> cut(bytes.begin(), bytes.begin() + 20);
 			StartGamePacket cutBack;
 			report("characters: a start message that is cut short is refused", !readPacketBytes(cutBack, cut));
@@ -1003,6 +1142,69 @@ namespace
 			otherVersion[0] = (uint8)(StartGamePacket::PACKET_VERSION - 1);
 			StartGamePacket versionBack;
 			report("characters: a start message of the older version is refused cleanly", !readPacketBytes(versionBack, otherVersion));
+		}
+		{
+			GameStateIncrementPacket state;
+			state.mNumPlayers = 4;
+			state.mNumFrames = 2;
+			state.mInputs = { 0, 0, 0, 0, 0, 0, 0, 0 };
+			state.mPlayerMasks = { 0x03, 0x0d };
+			const std::vector<uint8> bytes = writePacket(state);
+			GameStateIncrementPacket back;
+			const bool ok = readPacketBytes(back, bytes);
+			report("netplay frames: the host transmits slot occupancy alongside each frame's inputs", ok && back.mPlayerMasks == state.mPlayerMasks && back.mInputs == state.mInputs && back.mNumFrames == 2);
+		}
+		{
+			const bool masks = NetplayLobby::isValidPlayerMask(0x01) && NetplayLobby::isValidPlayerMask(0x0f)
+				&& NetplayLobby::isValidPlayerMask(0x0d) && !NetplayLobby::isValidPlayerMask(0x00)
+				&& !NetplayLobby::isValidPlayerMask(0x10) && NetplayLobby::playerMaskContains(0x0d, 2)
+				&& NetplayLobby::playerMaskContains(0x0d, 3) && !NetplayLobby::playerMaskContains(0x0d, 1)
+				&& !NetplayLobby::playerMaskContains(0x0d, 4);
+			report("player roster: accepts only the host and four defined slots, and verifies a friend's assigned slot", masks);
+		}
+		{
+			NetplaySync::StateHashPairer localFirst;
+			NetplaySync::StateHashPair pair;
+			const bool pendingLocal = !localFirst.addLocal(60, 0x12345678, pair);
+			const bool lateHostPaired = localFirst.addHost(60, 0x12345678, pair);
+			const bool localFirstOk = pendingLocal && lateHostPaired && pair.mFrameNumber == 60 && pair.mLocalHash == pair.mHostHash;
+
+			NetplaySync::StateHashPairer hostFirst;
+			const bool pendingHost = !hostFirst.addHost(120, 0x87654321, pair);
+			const bool localPaired = hostFirst.addLocal(120, 0x87654320, pair);
+			const bool hostFirstOk = pendingHost && localPaired && pair.mFrameNumber == 120 && pair.mLocalHash != pair.mHostHash;
+			report("sync hashes: pair both arrival orders, including a mismatch that must trigger repair", localFirstOk && hostFirstOk);
+		}
+		{
+			const auto exactBoundary = NetplaySync::evaluateFrameHistory(7, 10, 4);
+			const auto overlappingHistory = NetplaySync::evaluateFrameHistory(7, 10, 6);
+			const auto missingFirstFrame = NetplaySync::evaluateFrameHistory(7, 11, 4);
+			const auto emptyHistory = NetplaySync::evaluateFrameHistory(7, 11, 0);
+			const auto gapAtNextFrame = NetplaySync::evaluateFrameHistory(10, 10, 0);
+			const auto staleHistory = NetplaySync::evaluateFrameHistory(7, 6, 4);
+			const auto overflowFrame = NetplaySync::evaluateFrameHistory(7, std::numeric_limits<uint32>::max(), 30);
+			const bool decisions = exactBoundary.mStatus == NetplaySync::FrameHistoryStatus::COMPLETE && exactBoundary.mFirstFrameNumber == 7
+				&& exactBoundary.mFramesToAppend == 4 && exactBoundary.mNextFrameNumber == 11
+				&& overlappingHistory.mStatus == NetplaySync::FrameHistoryStatus::COMPLETE && overlappingHistory.mFramesToAppend == 4
+				&& overlappingHistory.mNextFrameNumber == 11
+				&& missingFirstFrame.mStatus == NetplaySync::FrameHistoryStatus::INCOMPLETE && missingFirstFrame.mNextFrameNumber == 7
+				&& missingFirstFrame.mFramesToAppend == 0
+				&& emptyHistory.mStatus == NetplaySync::FrameHistoryStatus::INCOMPLETE
+				&& gapAtNextFrame.mStatus == NetplaySync::FrameHistoryStatus::INCOMPLETE && gapAtNextFrame.mNextFrameNumber == 10
+				&& staleHistory.mStatus == NetplaySync::FrameHistoryStatus::INVALID
+				&& overflowFrame.mStatus == NetplaySync::FrameHistoryStatus::INVALID;
+			const bool freezeAndResume = !NetplaySync::canRunFrame(true, false, true, 7, 12)
+				&& !NetplaySync::canRunFrame(true, true, false, 7, 12)
+				&& NetplaySync::canRunFrame(true, false, false, 11, 12)
+				&& !NetplaySync::canRunFrame(true, false, false, 12, 12)
+				&& !NetplaySync::canAcceptInputHistory(true, false)
+				&& !NetplaySync::canAcceptInputHistory(false, true)
+				&& NetplaySync::canAcceptInputHistory(false, false)
+				&& NetplaySync::shouldSendRepairRequest(false, 200, 0)
+				&& !NetplaySync::shouldSendRepairRequest(true, 9999, 0)
+				&& NetplaySync::shouldSendRepairRequest(true, 10000, 0)
+				&& NetplaySync::shouldSendRepairRequest(true, 5, 0xffffd8f0u);
+			report("sync frames: never advance over missing input history; freeze during repair, reject stale inputs and retry repair by wall clock", decisions && freezeAndResume);
 		}
 
 		// Old and new versions: the join handshake tells the version of the lobby messages, a peer without it is refused as another version
@@ -1012,11 +1214,30 @@ namespace
 			const std::vector<uint8> bytes = writePacket(auth);
 			JoinAuthPacket back;
 			const bool ok = readPacketBytes(back, bytes);
-			std::vector<uint8> oldBytes(bytes.begin(), bytes.end() - 1);
+			std::vector<uint8> oldBytes(bytes.begin(), bytes.end() - 2);		// (without the version of the lobby messages and the friend flags: the first versions)
 			JoinAuthPacket oldBack;
 			const bool oldOk = readPacketBytes(oldBack, oldBytes);
 			report("compatibility: the join message carries the version of the lobby messages, and one without it reads as version 0 (the host then refuses it as another version)",
 				ok && back.mLobbyProtocol == LOBBY_PROTOCOL && back.mClientToken == 77 && oldOk && oldBack.mLobbyProtocol == 0 && oldBack.mClientToken == 77 && LOBBY_PROTOCOL != 0);
+			// The friend flags (a trailing byte): the seat swap. A friend of the versions that have the lobby version but no flags reads as 0, and a host of those versions
+			// ignores the extra byte (a reader never complains about bytes it does not read)
+			JoinAuthPacket flagged;
+			flagged.mClientNonce = 7; flagged.mProof = 9; flagged.mPreferredSlot = 2; flagged.mClientToken = 77; flagged.mLobbyProtocol = LOBBY_PROTOCOL; flagged.mFeatures = FRIEND_FEATURE_SEAT_SWAP;
+			const std::vector<uint8> flaggedBytes = writePacket(flagged);
+			JoinAuthPacket flaggedBack;
+			const bool flaggedOk = readPacketBytes(flaggedBack, flaggedBytes);
+			std::vector<uint8> noFlags(flaggedBytes.begin(), flaggedBytes.end() - 1);
+			JoinAuthPacket noFlagsBack;
+			const bool noFlagsOk = readPacketBytes(noFlagsBack, noFlags);
+			std::vector<uint8> extra(bytes);
+			extra.push_back(0x5a);
+			JoinAuthPacket extraBack;
+			const bool extraOk = readPacketBytes(extraBack, extra);
+			JoinAuthPacketOfOlderVersions asOlderHostReadsIt;
+			const bool olderHostOk = readPacketBytes(asOlderHostReadsIt, flaggedBytes);
+			report("compatibility: the join message tells whether the friend supports the seat swap (a Tails host); the versions without the flag read as 0, and a reader that does not know the flag is not troubled by it",
+				flaggedOk && flaggedBack.mFeatures == FRIEND_FEATURE_SEAT_SWAP && flaggedBack.mLobbyProtocol == LOBBY_PROTOCOL && flaggedBack.mClientToken == 77 &&
+				noFlagsOk && noFlagsBack.mFeatures == 0 && noFlagsBack.mLobbyProtocol == LOBBY_PROTOCOL && olderHostOk && asOlderHostReadsIt.mClientToken == 77 && asOlderHostReadsIt.mLobbyProtocol == LOBBY_PROTOCOL && extraOk && extraBack.mClientToken == 77 && extraBack.mLobbyProtocol == LOBBY_PROTOCOL && extraBack.mFeatures == 0);		// (the bytes already end with the flags: a second trailing byte is not read by anybody)
 			JoinReplyPacket reply;
 			reply.mResult = (uint8)NetplayAuth::JoinResult::VERSION_MISMATCH;
 			reply.mLobbyProtocol = LOBBY_PROTOCOL;
@@ -2124,6 +2345,35 @@ int main()
 		NetplayModFingerprint::hashFiles(files) != NetplayModFingerprint::hashFiles({ { "scripts/renamed.lemon", files[0].mContent, true }, files[1] }));
 	report("unreadable and empty files have different fingerprints",
 		NetplayModFingerprint::hashFiles({ { "data.bin", {}, false } }) != NetplayModFingerprint::hashFiles({ { "data.bin", {}, true } }));
+	report("mod fingerprint normalizes relative path slashes without changing case",
+		NetplayModFingerprint::hashFiles({ { "Scripts\\Main.LEMON", { 1, 2 }, true } }) == NetplayModFingerprint::hashFiles({ { "Scripts/Main.LEMON", { 1, 2 }, true } }));
+	const uint32 appBuild = 637741056u;
+	report("compatibility hash: full-width FNV-1a vectors and unsigned bytes",
+		NetplayModFingerprint::compatibilityHash("") == "cbf29ce484222325" &&
+		NetplayModFingerprint::compatibilityHash("foobar") == "85944171f73967e8" &&
+		NetplayModFingerprint::compatibilityHash("a") == "af63dc4c8601ec8c" &&
+		NetplayModFingerprint::compatibilityHash(std::string(1, char(0xff))) == "af64724c8602eb6e" &&
+		NetplayModFingerprint::compatibilityHash(std::string("a\0b", 3)) != NetplayModFingerprint::compatibilityHash("a"));
+	report("compatibility identity handles minimum and maximum builds",
+		NetplayModFingerprint::compatibilityIdentity(0) == "build:0:netplay:airnet-2" &&
+		NetplayModFingerprint::compatibilityIdentity((std::numeric_limits<uint32>::max)()) == "build:4294967295:netplay:airnet-2");
+	report("compatibility identity includes the supplied running app build and netplay identity",
+		NetplayModFingerprint::compatibilityIdentity(appBuild) == "build:637741056:netplay:airnet-2");
+	report("a numeric app build change changes the shared compatibility identity",
+		NetplayModFingerprint::compatibilityIdentity(appBuild + 1u) != NetplayModFingerprint::compatibilityIdentity(appBuild));
+	report("the fake-build test switch changes the compatibility identity by one version like the start gate",
+		NetplayModFingerprint::compatibilityIdentity(NetplayModFingerprint::effectiveBuildNumber(appBuild, true)) !=
+		NetplayModFingerprint::compatibilityIdentity(NetplayModFingerprint::effectiveBuildNumber(appBuild, false)));
+	{
+		NetplayModFingerprint::ModDependency mod { "coop", "1", { { "mode", 1 } } };
+		const uint64 first = NetplayModFingerprint::dependencySignature({ mod });
+		mod.mVersion = "2";
+		const uint64 versionChanged = NetplayModFingerprint::dependencySignature({ mod });
+		mod.mVersion = "1"; mod.mSettings[0].second = 2;
+		const uint64 settingsChanged = NetplayModFingerprint::dependencySignature({ mod });
+		report("mod/settings dependency changes invalidate the cheap cache signature", first != versionChanged && first != settingsChanged);
+		report("a refreshed dependency signature is stable when nothing changed", NetplayModFingerprint::dependencySignature({ mod }) == NetplayModFingerprint::dependencySignature({ mod }));
+	}
 
 	bool lanFound = false;
 	bool lanMismatchRejected = false;
@@ -2199,6 +2449,7 @@ int main()
 	runAuthTests();
 	runFailureTests();
 	runBroadcastTests();
+	runJoinStateTests();
 	runPacketLimitTests();
 	runLobbyLogicTests();
 	runStallTests();

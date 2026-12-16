@@ -3,7 +3,7 @@
 // Drop-In Co-op: level rings for the lower (player 2) view.
 //
 // The game keeps a window into the level's ring table ("rings.around.*") around its single camera; only rings in that
-// window are drawn and can be collected. For the split screen, a second window follows player 2's camera. It is used to
+// window are drawn and can be collected. For the friend's view, a second window follows player 2's camera. It is used to
 // draw the rings in the lower view, and while player 2's ring collection runs.
 
 global bool dropin.rings2.valid
@@ -65,7 +65,7 @@ function void UpdateListOfRingsAround()
 	base.UpdateListOfRingsAround()
 
 	// Only for the default (horizontal) ring layout
-	if (dropin.split_active && rings.update_routine == 0x02)
+	if (dropin.friend_view && rings.update_routine == 0x02)
 		DropIn.updateRings2()
 }
 
@@ -124,7 +124,7 @@ function void SonicUpdateRingCollection()
 	if (ownCounter)
 		DropIn.swapRings()
 
-	if (!dropin.split_active || !dropin.rings2.valid || A0 != DropIn.P2)
+	if (!dropin.friend_view || !dropin.rings2.valid || A0 != DropIn.P2)
 	{
 		base.SonicUpdateRingCollection()
 	}

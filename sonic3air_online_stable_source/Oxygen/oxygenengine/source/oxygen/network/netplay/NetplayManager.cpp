@@ -14,6 +14,7 @@
 #include "oxygen/network/netplay/NetplayAuth.h"
 #include "oxygen/network/netplay/NetplayServerDefaults.h"
 #include "oxygen/application/Configuration.h"
+#include "oxygen/application/EngineMain.h"
 #include "oxygen/network/EngineServerClient.h"
 #include "oxygen/application/Application.h"
 #include "oxygen/application/modding/ModManager.h"
@@ -106,9 +107,6 @@ extern "C" EMSCRIPTEN_KEEPALIVE void s3air_netplay_tab_changed(int hidden)
 #define USE_IPv6 false
 
 // The same text in every platform's build of the same game version, see getActiveModsInfo
-static const char* const NETPLAY_COMPATIBILITY_ID = "airnet-1";
-
-
 NetplayManager::NetplayManager() :
 	mConnectionManager(&mUDPSocket, nullptr, *this, network::HIGHLEVEL_PROTOCOL_VERSION_RANGE),
 	mExternalAddressQuery(mConnectionManager, USE_IPv6)
@@ -414,24 +412,51 @@ NetplayManager::LobbyServerState NetplayManager::getLobbyServerState() const
 	}
 }
 
-std::string NetplayManager::getCompatibilityKey()
+std::string NetplayManager::getCompatibilityKey(bool allowCached)
 {
-	// A short text that is the same for games that can play together: a hash of the same text that the join check compares (game version and mods).
-	// Reading all active mod files takes a moment, so it is kept for half a minute.
 	const uint32 ticks = SDL_GetTicks();
-	if (!mCompatCacheValid || ticks - mCompatCacheTicks > 30000)
+	std::string inventory;
+	if (allowCached)
 	{
-		const std::string info = getActiveModsInfo();
-		uint64 hash = 14695981039346656037ull;
-		for (const char c : info)
+		auto add = [&inventory](const std::string& value)
 		{
-			hash ^= (uint8)c;
-			hash *= 1099511628211ull;
+			inventory += std::to_string(value.size()) + ":" + value;
+		};
+		add(std::to_string(getNetplayBuildVersion()));
+		for (const Mod* mod : ModManager::instance().getActiveMods())
+		{
+			add(mod->mUniqueID);
+			add(mod->mModVersion);
+			add(WString(mod->mFullPath).toStdString());
+			for (const Mod::SettingCategory& category : mod->mSettingCategories)
+				for (const Mod::Setting& setting : category.mSettings)
+				{
+					add(setting.mIdentifier);
+					add(std::to_string(setting.mCurrentValue));
+				}
+			add("files");
+			std::vector<rmx::FileIO::FileEntry> files;
+			FTX::FileSystem->listFilesByMask(mod->mFullPath + L"/*", true, files);
+			std::sort(files.begin(), files.end(), [](const rmx::FileIO::FileEntry& a, const rmx::FileIO::FileEntry& b)
+			{
+				return (a.mPath + a.mFilename) < (b.mPath + b.mFilename);
+			});
+			for (const auto& file : files)
+			{
+				add(WString(file.mPath + file.mFilename).toStdString());
+				add(std::to_string(file.mSize));
+				add(std::to_string(file.mTime));
+			}
+			add("end");
 		}
-		char buffer[16];
-		snprintf(buffer, sizeof(buffer), "%08x", (unsigned)((hash >> 32) ^ (hash & 0xffffffffu)));
-		mCompatCache = buffer;
+	}
+	// Recheck contents periodically for edits that preserve size and timestamp.
+	// Explicit requests always read the contents.
+	if (!allowCached || !mCompatCacheValid || inventory != mCompatInventory || ticks - mCompatCacheTicks >= 30000)
+	{
+		mCompatCache = NetplayModFingerprint::compatibilityHash(getActiveModsInfo());
 		mCompatCacheTicks = ticks;
+		mCompatInventory = inventory;
 		mCompatCacheValid = true;
 	}
 	return mCompatCache;
@@ -602,7 +627,7 @@ void NetplayManager::updateLobbyDirectory(float deltaSeconds)
 			info.mInGame = (mNetplayHost->getHostState() == NetplayHost::HostState::GAME_RUNNING);
 			info.mPlayers = (uint8)std::min(NetplayHost::MAX_PLAYERS, 1 + mNetplayHost->getConnectedClientCount());
 			info.mMaxPlayers = (uint8)mNetplayHost->getMaxPlayers();
-			info.mCompat = getCompatibilityKey();
+			info.mCompat = getCompatibilityKey(true);
 			info.mName = mPublishName;
 			info.mHostName = getLocalPlayerName();
 			if (!mLobbyDirectory.isPublishing())
@@ -876,9 +901,10 @@ void NetplayManager::reportFailure(NetplayFailure::Reason reason, const std::str
 		mLastErrorMessage += std::string("\n") + detail;
 	if (isBrowserBuild() && (reason == NetplayFailure::Reason::VERSION_MISMATCH || reason == NetplayFailure::Reason::MOD_MISMATCH))
 	{
-		// In a browser the only thing a player can do about another version is to load the page again (an old copy of the page may be cached; a browser has no mods to switch off)
+		// In a browser the first thing to do about another version is to load the page again (an old copy of the page may be cached). The page has the co-op mod built in,
+		// like the Windows game; any further mod must be the same on both sides.
 		mLastErrorMessage = (reason == NetplayFailure::Reason::VERSION_MISMATCH) ? "This page and the host's game are different versions.\nReload the page: a new version is out. The host may need to reload too."
-																				  : "This page and the host's game differ (another version, or mods).\nReload the page: a new version may be out. Browsers cannot use mods.";
+																				  : "This page and the host's game differ (another version, or mods).\nReload the page: a new version may be out. Extra mods must match too.";
 	}
 	RMX_LOG_INFO("Netplay failure: " << NetplayFailure::getName(reason) << (detail.empty() ? "" : " (") << detail << (detail.empty() ? "" : ")"));
 }
@@ -947,11 +973,16 @@ void NetplayManager::writeOnlineLog(float deltaSeconds)
 	const float fps = (float)(frame - mOnlineLogLastFrame) / elapsed;
 	mOnlineLogLastFrame = frame;
 
+	// Which screen the game is on (game mode 0x0c is a level) and which zone and act, so that a check can tell a level from a menu
+	EmulatorInterface& emulator = Application::instance().getSimulation().getEmulatorInterface();
+	const int gameMode = emulator.readMemory8(0xfffff600);
+	const int zoneAct = emulator.readMemory16(0xfffffe10);
+
 	if (nullptr != mNetplayClient)
 	{
-		fprintf(file, "[friend] t=%us state=%d frame=%u fps=%.1f delay=%d frames, repairs=%d, last sync ok at frame %u, receiving game=%d, relay=%d\n",
+		fprintf(file, "[friend] t=%us state=%d frame=%u fps=%.1f delay=%d frames, repairs=%d, last sync ok at frame %u, receiving game=%d, relay=%d, mode=%02x zone=%04x\n",
 			(unsigned)(SDL_GetTicks() / 1000), (int)mNetplayClient->getState(), (unsigned)frame, fps, mNetplayClient->getCurrentLatency(),
-			mNetplayClient->getDesyncCount(), (unsigned)mNetplayClient->getLastSyncOkFrame(), mNetplayClient->isReceivingGameState() ? 1 : 0, mNetplayClient->isUsingRelay() ? 1 : 0);
+			mNetplayClient->getDesyncCount(), (unsigned)mNetplayClient->getLastSyncOkFrame(), mNetplayClient->isReceivingGameState() ? 1 : 0, mNetplayClient->isUsingRelay() ? 1 : 0, gameMode, zoneAct);
 #ifdef PLATFORM_WEB
 		fprintf(file, "[p2p] t=%us transport=%s direct_in=%llu direct_out=%llu relay_in=%llu relay_out=%llu\n", (unsigned)(SDL_GetTicks() / 1000), (mUDPSocket.getDirectPeerCount() > 0) ? "p2p" : "relay",
 			(unsigned long long)mUDPSocket.getDirectDatagramsIn(), (unsigned long long)mUDPSocket.getDirectDatagramsOut(), (unsigned long long)mUDPSocket.getRelayDatagramsIn(), (unsigned long long)mUDPSocket.getRelayDatagramsOut());
@@ -970,8 +1001,8 @@ void NetplayManager::writeOnlineLog(float deltaSeconds)
 				latency = std::max(latency, player->mCurrentLatency);
 			}
 		}
-		fprintf(file, "[host] t=%us state=%d frame=%u fps=%.1f friends=%d, delay=%d frames, repairs=%d, inputdelay=%d, ping=%d, relayed=%d\n",
-			(unsigned)(SDL_GetTicks() / 1000), (int)mNetplayHost->getHostState(), (unsigned)frame, fps, connected, latency, mNetplayHost->getResyncCount(), mNetplayHost->getEffectiveInputDelay(), worstPing, mNetplayHost->getRelayedFriendCount());
+		fprintf(file, "[host] t=%us state=%d frame=%u fps=%.1f friends=%d, delay=%d frames, repairs=%d, inputdelay=%d, ping=%d, relayed=%d, mode=%02x zone=%04x\n",
+			(unsigned)(SDL_GetTicks() / 1000), (int)mNetplayHost->getHostState(), (unsigned)frame, fps, connected, latency, mNetplayHost->getResyncCount(), mNetplayHost->getEffectiveInputDelay(), worstPing, mNetplayHost->getRelayedFriendCount(), gameMode, zoneAct);
 #ifdef PLATFORM_WEB
 		fprintf(file, "[p2p] t=%us transport=%s direct_in=%llu direct_out=%llu relay_in=%llu relay_out=%llu\n", (unsigned)(SDL_GetTicks() / 1000), (mUDPSocket.getDirectPeerCount() > 0) ? "p2p" : "relay",
 			(unsigned long long)mUDPSocket.getDirectDatagramsIn(), (unsigned long long)mUDPSocket.getDirectDatagramsOut(), (unsigned long long)mUDPSocket.getRelayDatagramsIn(), (unsigned long long)mUDPSocket.getRelayDatagramsOut());
@@ -1019,7 +1050,9 @@ void NetplayManager::updateConnections(float deltaSeconds)
 		}
 	}
 	// Joining with a code: first look for the host in the same network (that is the one case where the game server cannot help)
-	if (nullptr != mNetplayClient && (mNetplayClient->getState() == NetplayClient::State::CONNECT_TO_SERVER || mNetplayClient->getState() == NetplayClient::State::REGISTERED))
+	if (nullptr != mNetplayClient
+		&& (mNetplayClient->getState() == NetplayClient::State::CONNECT_TO_SERVER || mNetplayClient->getState() == NetplayClient::State::REGISTERED)
+		&& nullptr == TestHooks::getEnv("S3AIR_NETPLAY_NO_LAN_DISCOVERY"))
 	{
 		SocketAddress found;
 		if (mUDPSocket.takeLanFoundAddress(found))
@@ -1282,6 +1315,7 @@ void NetplayManager::onFrameUpdate(ControlsIn& controlsIn, uint32 frameNumber)
 		else
 		{
 			emulatorInterface.writeMemory8(PICKS_ADDRESS, 0);
+			setSessionPlayerMask(0);
 		}
 	}
 
@@ -1298,6 +1332,11 @@ void NetplayManager::onFrameUpdate(ControlsIn& controlsIn, uint32 frameNumber)
 	{
 		mNetplayClient->onFrameUpdate(controlsIn, frameNumber);
 	}
+}
+
+void NetplayManager::setSessionPlayerMask(uint8 mask)
+{
+	Application::instance().getSimulation().getEmulatorInterface().writeMemory8(PLAYER_MASK_ADDRESS, (uint8)(mask & 0x0f));
 }
 
 NetConnection* NetplayManager::createNetConnection(ConnectionManager& connectionManager, const SocketAddress& senderAddress)
@@ -1431,11 +1470,31 @@ std::string NetplayManager::getActiveModsInfo()
 		}
 		result += ";";
 	}
-	// Two builds with a different netplay revision must not play together. This used to be the compile date and time of the program, which made every
-	// compile (and so the browser build and the Windows build, even of the same source) incompatible with every other. Now it is a fixed text: change
-	// NETPLAY_COMPATIBILITY_ID whenever a change makes the simulation or the netplay protocol behave differently from earlier builds.
-	result += std::string("build:") + NETPLAY_COMPATIBILITY_ID;
+	// Use the same running app build and protocol identity as the start-game gate.
+	// The numeric app version is shared by native and browser builds of the same game release.
+	result += NetplayModFingerprint::compatibilityIdentity(getNetplayBuildVersion());
 	return result;
+}
+
+uint32 NetplayManager::getNetplayBuildVersion()
+{
+	const uint32 appBuild = EngineMain::getDelegate().getAppMetaData().mBuildVersionNumber;
+	return NetplayModFingerprint::effectiveBuildNumber(appBuild, nullptr != TestHooks::getEnv("S3AIR_NETPLAY_FAKE_BUILD"));
+}
+
+uint64 NetplayManager::getActiveModsDependencySignature()
+{
+	std::vector<NetplayModFingerprint::ModDependency> dependencies;
+	for (const Mod* mod : ModManager::instance().getActiveMods())
+	{
+		NetplayModFingerprint::ModDependency& dependency = dependencies.emplace_back();
+		dependency.mUniqueID = mod->mUniqueID;
+		dependency.mVersion = mod->mModVersion;
+		for (const Mod::SettingCategory& category : mod->mSettingCategories)
+			for (const Mod::Setting& setting : category.mSettings)
+				dependency.mSettings.emplace_back(setting.mIdentifier, (int)setting.mCurrentValue);
+	}
+	return NetplayModFingerprint::dependencySignature(dependencies);
 }
 
 

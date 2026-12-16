@@ -2,6 +2,8 @@
 /*
 !/.gitignore
 !/README.md
+!/docs/
+!/docs/**
 !/DropInCoop/
 !/checks/
 !/sonic3air_online_stable_source/
@@ -9,6 +11,9 @@
 !/.github/
 /.claude/*
 !/.claude/bug-patterns.md
+
+# local planning notes (not published)
+/docs/superpowers/
 
 # --- checks: keep scripts, harness mods, package files and notes; drop logs, reference copies, archives, objects ---
 /checks/last_logs/

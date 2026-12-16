@@ -4,7 +4,7 @@
 //
 // The game only keeps objects alive around its single camera: "DynamicObjectsLoading" spawns the objects of a level
 // in an area around the camera, and each object removes itself once it is outside of "level.despawn_position".
-// For the split screen, the same spawning code runs a second time with player 2's camera (using its own copy of the
+// For the friend's view, the same spawning code runs a second time with player 2's camera (using its own copy of the
 // spawning state), and the object update loop lets each object use whichever camera it is closest to.
 
 global u32 dropin.objtable_start
@@ -138,7 +138,7 @@ function void DynamicObjectsLoading()
 	base.DynamicObjectsLoading()
 
 	// Only for levels that use the default dynamic object loading ("dynobjects.routine" is 4 then)
-	if (dropin.split_active && dynobjects.routine == 4)
+	if (dropin.friend_view && dynobjects.routine == 4)
 		DropIn.updateObjectWindow2()
 }
 
@@ -146,7 +146,7 @@ function void DynamicObjectsLoading()
 // Object update loop (copy of the original), where objects near player 2 use player 2's camera
 function void updateGameObjectLoop()
 {
-	if (!dropin.split_active || dynobjects.routine != 4 || !dropin.om2.valid)
+	if (!dropin.friend_view || dynobjects.routine != 4 || !dropin.om2.valid)
 	{
 		base.updateGameObjectLoop()
 		return

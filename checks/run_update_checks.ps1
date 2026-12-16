@@ -296,7 +296,7 @@ function Invoke-Game([string]$installDir, [string]$mode, [string]$apiBase, [stri
 	if ($repo -ne '') { $variables['S3AIR_UPDATE_REPO'] = $repo }
 	foreach ($key in $variables.Keys) { [Environment]::SetEnvironmentVariable($key, [string]$variables[$key], 'Process') }
 	try { $process = Start-Process -FilePath (Join-Path $installDir $exeName) -WorkingDirectory $installDir -PassThru }
-	finally { foreach ($key in $variables.Keys) { [Environment]::SetEnvironmentVariable($key, $null, 'Process') } }
+	finally { foreach ($key in $variables.Keys) { Remove-Item -LiteralPath "Env:$key" -ErrorAction SilentlyContinue } }
 	[void]$startedProcesses.Add($process)
 	$null = Wait-Until { ((Read-SharedText $script:updateLog) -match $waitPattern) -or $process.HasExited } $timeoutSeconds
 	Start-Sleep -Seconds 3		# the failure is logged first, the cleaning up follows
@@ -344,7 +344,7 @@ function Invoke-MenuPicture([string]$installDir, [string]$apiBase, [string]$wait
 	$variables = @{ 'S3AIR_UPDATE_API' = $apiBase; 'S3AIR_UPDATE_REPO' = 'test/repo'; 'S3AIR_UPDATE_AUTO' = 'check'; 'S3AIR_OPTIONS_OPEN' = 'update'; 'S3AIR_LOGNAME' = '_updcheck' }
 	foreach ($key in $variables.Keys) { [Environment]::SetEnvironmentVariable($key, [string]$variables[$key], 'Process') }
 	try { $process = Start-Process -FilePath (Join-Path $installDir "Sonic3AIR.exe") -WorkingDirectory $installDir -PassThru }
-	finally { foreach ($key in $variables.Keys) { [Environment]::SetEnvironmentVariable($key, $null, 'Process') } }
+	finally { foreach ($key in $variables.Keys) { Remove-Item -LiteralPath "Env:$key" -ErrorAction SilentlyContinue } }
 	[void]$startedProcesses.Add($process)
 	$null = Wait-Until { ((Read-SharedText $script:updateLog) -match $waitPattern) -or $process.HasExited } 90
 	Start-Sleep -Seconds 12		# the menu has to be on screen

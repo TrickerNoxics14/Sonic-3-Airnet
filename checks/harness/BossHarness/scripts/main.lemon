@@ -2,13 +2,10 @@
 
 // Boss check for one act, run by checks/run_checks.ps1 (stage H). The runner replaces __ZONE_ACT__ and __END_FRAME__.
 // Start near the actual boss object using a source-derived fixture and normal level initialization.
-// The check passes when the boss starts, the screen goes to one shared view there (no split),
-// and both players are alive.
+// The check passes when the boss starts and all players are alive and on screen.
 // Not part of the release: this mod is only active while the check run is going on.
 
 global u32 checks.frame
-global u32 checks.splitBeforeBoss
-global u32 checks.splitDuringBoss
 global u32 checks.bossFrame
 global u16 checks.bossX
 global bool checks.done
@@ -195,10 +192,7 @@ function void UpdateGameObjects()
 		// The game applies the mod settings only when a game is started from the menu, and the checks start the level directly
 		if (checks.frame == 1)
 		{
-			option.dropin.split = 1
-			option.dropin.split_mode = 0
 			option.dropin.players = 4
-			option.dropin.four_view_split = 1
 			option.dropin.p2_hurt = 1
 			option.dropin.require_join = 1
 			option.dropin.idle_seconds = 0
@@ -325,15 +319,6 @@ function void UpdateGameObjects()
 		if (!dropin.joined && checks.frame >= 150 && checks.frame < 450 && pressStep * 30 == checks.frame)
 			control.pad2.pressed |= CONTROL_START
 
-		// Split screen frames, before and during the boss
-		if (dropin.split_active)
-		{
-			if (Checks.bossFightActive())
-				++checks.splitDuringBoss
-			else
-				++checks.splitBeforeBoss
-		}
-
 		if (checks.bossFrame == 0 && Checks.bossFightActive())
 		{
 			checks.bossFrame = checks.frame
@@ -374,7 +359,7 @@ function void UpdateGameObjects()
 		// Diagnostics every half second (in the log only, not part of the verdict)
 		if (checks.frame >= 150 && checks.frame < __END_FRAME__ && pressStep * 30 == checks.frame)
 		{
-			Checks.report("diag boss", 1, stringformat("f%d boss %d split %d joined %d P2 %02x hits%d", checks.frame, level.boss_encounter, dropin.split_active, dropin.joined, u8[DropIn.P2 + 0x05], Checks.bossHits()))
+			Checks.report("diag boss", 1, stringformat("f%d boss %d joined %d P2 %02x hits%d", checks.frame, level.boss_encounter, dropin.joined, u8[DropIn.P2 + 0x05], Checks.bossHits()))
 			Checks.report("diag approach", 1, stringformat("f%d x%04x y%04x camera%04x,%04x routine%02x", checks.frame, u16[DropIn.P1 + 0x10], u16[DropIn.P1 + 0x14], camera.position.x.u16, camera.position.y.u16, camera.update_routine))
 			Checks.report("diag join", 1, stringformat("ctrl%d p1%02x started%d safe%d p2ptr%d party%d", player1.control_override, u8[DropIn.P1 + 5], global.level_started, DropIn.safeAnchor(DropIn.P1), u32[DropIn.P2] != 0, DropIn.partyCount()))
 			Checks.report("diag party input", 1, stringformat("f%d inputs %04x/%04x wants %d/%d p3 %d p4 %d", checks.frame, DropIn.partyInput(2), DropIn.partyInput(3), dropin.party_wants3, dropin.party_wants4, DropIn.partyPlayer(2) != 0, DropIn.partyPlayer(3) != 0))
@@ -394,14 +379,13 @@ function void UpdateGameObjects()
 			bool p3Alive = p3 != 0 && u8[p3 + 0x05] < base_state.DIED
 			bool p4Alive = p4 != 0 && u8[p4 + 0x05] < base_state.DIED
 			bool bossReached = (checks.bossFrame > 0)
-			bool bossSingle = (checks.splitDuringBoss == 0)
-			string detail = stringformat("boss frame %d party %d split %d/%d P3/P4 %d/%d", checks.bossFrame, DropIn.partyCount(), checks.splitBeforeBoss, checks.splitDuringBoss, p3Alive, p4Alive)
+			string detail = stringformat("boss frame %d party %d P3/P4 %d/%d", checks.bossFrame, DropIn.partyCount(), p3Alive, p4Alive)
 			Checks.report("boss position", 1, stringformat("boss started at x %04x", checks.bossX))
 			Checks.report("boss combat", checks.combatFrames >= 60, stringformat("%d frames with an active boss encounter", checks.combatFrames))
 			bool fourPlayersAtBoss = checks.partyCaptured && checks.partyCountAtCapture == 4 && checks.allAliveAtCapture && checks.allVisibleAtCapture && checks.allSpriteVisibleAtCapture
 			Checks.report("boss party frames", checks.partyCaptured && checks.partyCombatFramesAtCapture >= 30, stringformat("%d consecutive all-player boss frames at capture; P2 joined %d", checks.partyCombatFramesAtCapture, checks.joinedDuringPartyBoss))
 			Checks.report("boss players", fourPlayersAtBoss, stringformat("capture party %d alive %d in-view %d rendered %d", checks.partyCountAtCapture, checks.allAliveAtCapture, checks.allVisibleAtCapture, checks.allSpriteVisibleAtCapture))
-			Checks.report("boss test", (checks.joinedDuringPartyBoss && bossReached && bossSingle && fourPlayersAtBoss && checks.partyCombatFramesAtCapture >= 30 && checks.combatFrames >= 60), detail)
+			Checks.report("boss test", (checks.joinedDuringPartyBoss && bossReached && fourPlayersAtBoss && checks.partyCombatFramesAtCapture >= 30 && checks.combatFrames >= 60), detail)
 			checks.done = true
 			Checks.report("run complete", 1, "")
 		}

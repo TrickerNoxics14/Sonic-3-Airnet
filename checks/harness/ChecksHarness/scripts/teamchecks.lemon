@@ -284,6 +284,70 @@ function void Checks.testTeamwork()
 	bool zoneGuard = !DropIn.canCheckpointRespawn()
 	Checks.report("independent respawn", respawn1 && respawn2 && zoneGuard, stringformat("P1 %d P2 %d zone guard %d", respawn1, respawn2, zoneGuard))
 
+	// Before any checkpoint, the main character's death must not restart the stage for a teammate who is still playing: it comes back beside that teammate
+	Checks.teamFixture()
+	dropin.team_checkpoint_valid = false
+	lives_counter = 3
+	ring_counter = 12
+	u16[DropIn.P2 + 0x10] = 0x640
+	A0 = DropIn.P1
+	char.base_state = base_state.DIED
+	char.position.y.u16 = camera.position.y.u16 + 0x101
+	Character.CheckDiedStateEnd()
+	bool besideTeammate = u8[DropIn.P1 + 5] == base_state.NORMAL && u16[DropIn.P1 + 0x10] == 0x640 && lives_counter == expectedLives && ring_counter == 0
+	// ...a teammate who is in the air is waited for (nothing is taken meanwhile), and used anyway after a few seconds
+	Checks.teamFixture()
+	dropin.team_checkpoint_valid = false
+	lives_counter = 3
+	u8[DropIn.P2 + 0x2a] = char.flag.IN_AIR
+	A0 = DropIn.P1
+	char.base_state = base_state.DIED
+	char.position.y.u16 = camera.position.y.u16 + 0x101
+	Character.CheckDiedStateEnd()
+	bool holdsBack = u8[DropIn.P1 + 5] == base_state.DIED && lives_counter == 3
+	for (u16 frame = 0; frame < 240; ++frame)
+	{
+		A0 = DropIn.P1
+		Character.CheckDiedStateEnd()
+	}
+	bool usedAfterWaiting = u8[DropIn.P1 + 5] == base_state.NORMAL && lives_counter == expectedLives
+	// ...and with nobody else alive the game's own death stays, which restarts the stage
+	Checks.teamFixture()
+	dropin.team_checkpoint_valid = false
+	lives_counter = 3
+	u8[DropIn.P2 + 5] = base_state.DIED
+	A0 = DropIn.P1
+	char.base_state = base_state.DIED
+	char.position.y.u16 = camera.position.y.u16 + 0x101
+	Character.CheckDiedStateEnd()
+	bool restarts = u8[DropIn.P1 + 5] == base_state.INACTIVE
+	Checks.report("respawn beside a teammate", besideTeammate && holdsBack && usedAfterWaiting && restarts, stringformat("beside %d waits %d after waiting %d restarts when alone %d", besideTeammate, holdsBack, usedAfterWaiting, restarts))
+
+	// A second player who is not Tails has its own update; its death must never run the game's death of the main character (which takes a life every frame)
+	Checks.teamFixture()
+	dropin.team_checkpoint_valid = false
+	lives_counter = 3
+	u32 savedUpdate = u32[DropIn.P2]
+	u8 savedCharacter = u8[DropIn.P2 + 0x38]
+	u32[DropIn.P2] = addressof(DropIn.p2ActorUpdate)
+	u8[DropIn.P2 + 0x38] = CHARACTER_KNUCKLES
+	dropin.p2_dead = 0
+	level.boss_encounter = 1		// (no team respawn during a boss: the case that has to be handled on its own)
+	A0 = DropIn.P2
+	char.base_state = base_state.DIED
+	char.position.y.u16 = camera.position.y.u16 + 0x101
+	for (u16 frame = 0; frame < 150; ++frame)
+	{
+		A0 = DropIn.P2
+		DropIn.p2ActorUpdate()
+	}
+	u8 livesAfter = lives_counter
+	bool cameBack = u8[DropIn.P2 + 5] == base_state.NORMAL
+	u32[DropIn.P2] = savedUpdate
+	u8[DropIn.P2 + 0x38] = savedCharacter
+	level.boss_encounter = 0
+	Checks.report("converted player two death", livesAfter == 3 && cameBack, stringformat("team lives %d (were 3) back %d", livesAfter, cameBack))
+
 	Checks.teamFixture()
 	camera.position.x.u16 = 0x580
 	camera.position.y.u16 = 0x280

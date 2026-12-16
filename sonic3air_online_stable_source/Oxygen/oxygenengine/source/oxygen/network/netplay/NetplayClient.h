@@ -14,6 +14,7 @@
 #include "oxygen/network/netplay/NetplayFailure.h"
 #include "oxygen/network/netplay/NetplayLobbyLogic.h"
 #include "oxygen/network/netplay/NetplayStallLogic.h"
+#include "oxygen/network/netplay/NetplaySyncLogic.h"
 
 class ControlsIn;
 class NetplayManager;
@@ -120,10 +121,13 @@ private:
 	struct ReceivedFrame
 	{
 		uint16 mInputsByPlayer[MAX_PLAYERS] = { 0 };
+		uint8 mPlayerMask = 1;
 	};
 
 private:
 	void startGame(const StartGamePacket& packet);
+	void compareStateHashes(const NetplaySync::StateHashPair& pair);
+	void requestStateRepair(uint32 frameNumber, const char* reason);
 	void beginConnectTo(const SocketAddress& address);
 	void fail(NetplayFailure::Reason reason, const std::string& detail = std::string());
 	bool startRelayFallback(const char* why);
@@ -143,6 +147,9 @@ private:
 	SocketAddress mReconnectAddress;
 	bool mResumeSession = false;
 	bool mReconnectTestTriggered = false;
+	bool mPreSnapshotDropTestTriggered = false;
+	bool mInitialLobbyDropTestTriggered = false;
+	float mTestAwaySeconds = 0.0f;		// Developer test S3AIR_NETPLAY_TEST_REJOIN_DELAY: how long the friend has stayed away
 	uint8 mPlayerIndex = 1;
 
 	// Relay server fallback
@@ -173,10 +180,12 @@ private:
 	uint32 mInputChecksum = 0;
 	uint32 mRegularInputChecksum = 0;
 	int mRegularChecksumFrameNumber = 0;
+	uint32 mTestInputStartFrame = 0;
+	bool mTestInputStartFrameSet = false;
+	bool mFrameGapTestTriggered = false;
 
 	// Checking that our game is still identical to the host's game
-	std::map<uint32, uint32> mHostStateHashes;
-	std::map<uint32, uint32> mOwnStateHashes;
+	NetplaySync::StateHashPairer mStateHashPairer;
 	bool mAwaitingRepair = false;
 	uint8 mLobbyYourSlot = 0;
 	uint8 mLobbySlotState[4] = { 0 };
@@ -198,6 +207,7 @@ private:
 	bool mLobbyRejoin = false;				// The connection broke in the lobby: coming back to the same player slot
 	bool mLobbyPingLogged = false;
 	uint32 mRepairRequestedFrame = 0;
+	uint32 mRepairRequestTicks = 0;
 	int mDesyncCount = 0;
 	uint32 mLastSyncOkFrame = 0;
 
@@ -208,6 +218,8 @@ private:
 	uint32 mJoinReceivedBytes = 0;
 	uint32 mJoinUncompressedSize = 0;
 	uint32 mJoinFrameNumber = 0;
+	uint32 mJoinTransferID = 0;
+	bool mJoinHashTestTriggered = false;
 	uint16 mJoinLastInputs[4] = { 0 };
 	uint16 mJoinScreenWidth = 0;
 	uint16 mJoinScreenHeight = 0;

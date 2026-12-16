@@ -64,7 +64,7 @@ Two game windows on this computer, joined only by the code over the same network
 
 ## M. Public matchmaking server
 
-`-Only M` registers a temporary host session with the game's public matchmaking service, then launches a second game process using the same session code. It checks registration and whether the second process receives the game state. This uses the public matchmaking service but runs both peers on one computer; it cannot prove that two different NATs or home networks can connect.
+`-Only M` registers a temporary host session with the public matchmaking service, then launches a second process with the same code and LAN discovery disabled. M2 requires a server introduction and a loaded game state through the introduced address. It rejects a join through the relay fallback. Both peers run on one computer, so this path can depend on whether the router supports connections to its own public address. The host and friend logs are archived as `M-logfile_serverhost.txt` and `M-logfile_serverfriend.txt`.
 
 ## E. Online play with a bad connection
 
@@ -76,29 +76,26 @@ Two game windows on this computer, joined only by the code over the same network
 | E2 | At least 30 frames per second with the bad connection | Lowest friend fps while in the game is 30 or more |
 | E3 | No repairs needed with the bad connection | Repair count stays 0 |
 
-## F. Split screen and game scripts (one game window, Angel Island 1)
+## I. The friend's own view online (two game windows)
+
+`-Only I` (with `-EngineRoot sonic3air_online_stable_source`). The host stands still in Hydrocity 1 while the friend holds Right, and both games save a picture of their own screen.
+
+| ID | Check | What proves it |
+|----|-------|----------------|
+| I1 | With two players, the friend's screen is its own view | The two pictures differ in more than a quarter of their pixels (pictures in checks\last_logs\I-host and I-friend) |
+| I2 | The games stay in sync while their screens differ | No repair in the friend's online log |
+
+## F. Game scripts (one game window, Angel Island 1)
 
 | ID | Check | What proves it |
 |----|-------|----------------|
 | F1 | Co-op scripts load in the game without errors | The game reaches the check run; no compile or load error in the log |
 | F2 | Player 2 joins at the start of Angel Island before the camera scrolls | Joined, and Tails is no longer inactive (the join works during the level intro) |
-| F3 | Player 2 has his own view from the start of Angel Island | The screen is split while the camera is still in the intro, and Tails is alive under normal control |
 | F4 | Score is kept separately for each player | Points for player 2 change only his score |
 | F5 | Getting hurt only costs the rings of the player who got hurt | Player 2 drops to 0, player 1 keeps his rings |
 | F6 | The off screen indicator for player 2 is hidden while he is playing | The game reports the indicator as hidden while joined |
 | F7 | Empty tile updates leave the queue unchanged | The actual row and column writers preserve the pointer and sentinel when buffer clipping yields zero tiles, and for explicit zero counts |
 | F18 | Player 2 opens a monitor collision | The player-two blocking hook permits a rolling P2, the collision hook breaks the monitor, and the effect owner is P2; uses an isolated monitor fixture, not a monitor placed in a live level |
-
-## G. Roaming coverage
-
-`-Only G` runs 26 scenes: 23 main acts, Hidden Palace, and the separate Lava Reef and Death Egg boss arenas.
-`-Only G04,G11` selects specific scenes. Roaming scenes require player 2 joined, more than 60 split frames, both players alive, and no script or VRAM error.
-The navigation bot jumps over enemies and steps and charges a spindash when blocked by a breakable barrier. Damage and death are enabled.
-IceCap 1 runs for 2200 frames to include snowboarding, the avalanche, and entry into indoor roaming. These opening sequences remain shared-screen.
-Hydrocity 2 starts beyond the wall chase through normal level initialization, so G04 covers roaming, not completion of the wall chase.
-Screenshots are captured when logs first confirm split screen, rather than at a fixed frame during a possible intro.
-`GxxB` and `GxxR` exercise encounter entry and return from an already-confirmed roaming scene. World object updates are held fixed during this camera-only phase while camera/render updates continue; this avoids confusing a new story cutscene with a failed camera return.
-`GxxP` requires an image saved directly from the engine framebuffer as a BMP. Desktop PNG captures may contain other windows and are secondary evidence.
 
 ## H. Boss scene coverage
 
@@ -111,20 +108,14 @@ Missing fixtures, bosses that never start, and script assertions are failures. T
 
 `-Only V` retains the original mid-act IceCap teleport reproduction without the co-op mod. This deliberately skips level transition prerequisites; its crash alone does not establish a bug reachable in normal play.
 
-## Z. Angel Island zip-line in player two's view
-
-`-Only Z` starts Angel Island 1, joins player two, and places Tails once at the authored zip-line start while Sonic remains in the other view. The harness then allows the real rope and P2 camera to move normally. Z1 requires a live zip-line segment to be visible in P2's camera bounds and outside P1's; Z1V captures the framebuffer. This covers the reported AIZ rope case, not every multi-camera object.
-
 ## Not fully verified yet
 
 These are coverage gaps. Please don't count them as passed.
 
 - Two different home networks over the internet (the code path only checked on one computer).
 - A real friend joining from a different home network through the game's public matchmaking service.
-- Other objects that stream or render differently across two camera views; the AIZ zip line is covered by Z.
-- Camera and graphics in every zone with both players, and the split screen in water.
+- The friend's own view online is checked in one place (stage I, Hydrocity 1). The per-act checks of the second view were removed with the split screen; the other zones' scrolling in that view is not verified.
 - A monitor placed in ordinary level terrain and opened through normal movement by player 2; F18 exercises the real hooks with an isolated fixture.
-- The split-return VRAM regression has a concrete reproduction in G01. Empty clipped row/column updates encoded `0xffff`; F7 covers that case. AIZ intro and Hidden Palace second-view scrolling also queued first-view tile writes; those calls were removed. The original player's exact route is unknown, so this establishes a fixed class rather than proving every possible VRAM crash is gone.
 - Complete routes from act start into every boss, including scripted airship and wall-chase sequences. Boss scenes are isolated; they prove arena behavior after arrival, not the route to it.
 - Rendering correctness across all camera positions and transitions; screenshots of a few scenes provide only sampled evidence.
 
@@ -144,19 +135,13 @@ These are isolated state and interaction checks; they do not prove collision saf
 
 The previous zero-Knuckles capability report is historical; party mode now allocates real Knuckles and fourth-player objects. A picture does not establish correctness in every level.
 
-## Q / QG. Four-view split coverage
-
-`-Only Q` checks all four quadrants from the engine framebuffer, readable character spacing, visible level pixels in each quadrant, and distinct line-scroll data for every view. `-Only QG` checks the party across all 24 roaming acts. Supported scenes must show all four active players with valid cameras for at least 60 consecutive frames; unsupported or water scenes must keep the party on one shared screen. `-Only H` checks real bosses separately and requires one shared screen with all four players alive. `QGxxV` inspects the captured image only when the run proves that all four views were active.
-
-Four-view rendering requires the extended engine build. The official stock executable does not expose the extra scroll-offset sets. Water scenes fall back to one shared view because one global palette interrupt cannot provide four independent waterlines. A camera lock or scripted sequence can also temporarily switch back to one screen.
-
 ## N. Four real netplay peers
 
 `-Only N` starts one host and three clients. Each client sends a different input through the real network packets and must receive player slot 2, 3, or 4. The host must observe all four slots in the running simulation. Player three is disconnected and reconnects while player four keeps slot four. Script errors and sync repairs fail the check. This is a local-network test on one computer, not an internet/NAT guarantee.
 
 ## Party mode coverage limits
 
-Three/four-player mode remains experimental. The extended engine supports four-way views in validated scrolling scenes; stock builds and unsupported scene segments use a shared camera with grounded-leader regrouping. Ordinary terrain movement, jumping, representative solid-platform contacts, counters, damage, respawn and sampled four-quadrant images are checked. Full routes, every boss/special sequence with all four players, every interactable, and all advanced ability/shield/super combinations remain unverified.
+Three/four-player mode remains experimental. It uses one shared camera with grounded-leader regrouping. Ordinary terrain movement, jumping, representative solid-platform contacts, counters, damage and respawn are checked. Full routes, every boss/special sequence with all four players, every interactable, and all advanced ability/shield/super combinations remain unverified.
 
 
 ## Netplay hardening (2026-11-11)

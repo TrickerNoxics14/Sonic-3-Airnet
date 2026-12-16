@@ -826,3 +826,62 @@ stored searches to catch new copies early. Keep entries short; edit freely.
 - Search: `grep -rn '_strnicmp\|_stricmp\|_wcsicmp' sonic3air_online_stable_source/Oxygen/sonic3air/source`
 - Siblings: LobbyMenu.cpp fixed (portable tolower loop)
 - Guard: the web build compiles the same menu code (build_web.ps1 is part of every release gate)
+
+## 2026-12-15 · transport-loss-misclassified · cpp
+- Seed: ConnectionManager.cpp - missing transport state was treated as a manual departure, losing the lobby pick
+- Broken assumption: An invalid connection has the same meaning as a peer explicitly leaving
+- Search: `rg -n "MANUAL_REMOTE|REMOTE_STATE_LOST|DisconnectReason::STALE" sonic3air_online_stable_source/Oxygen/oxygenengine/source`
+- Siblings: NetplayHost.cpp fixed (retains the slot and pick for transport loss)
+- Guard: K1f lobby and in-game reconnect
+
+## 2026-12-15 · process-env-empty-is-present · powershell
+- Seed: checks/run_checks.ps1 - an empty inherited test variable triggered a second client disconnect
+- Broken assumption: SetEnvironmentVariable with null always removes a key
+- Search: `rg -n SetEnvironmentVariable checks -g "*.ps1"`
+- Siblings: none found
+- Guard: Start-CheckProcess restores prior keys and explicitly removes newly introduced keys
+
+## 2026-12-15 · missing-web-build-version · cpp
+- Seed: SelfUpdater.cpp - the web snapshot omitted the installed build number
+- Broken assumption: The shared version row always receives a short version string from a native updater
+- Search: `rg -n "mCurrentVersion|Your Game Version|Updates are not available" sonic3air_online_stable_source/Oxygen/sonic3air/source`
+- Siblings: OptionsMenuEntries.cpp fixed (center one wrapped version label so it cannot collide with the value)
+- Guard: Chromium before/after captures of Options > System > Update
+
+## 2026-12-15 · matching-state-does-not-prove-input-ownership · lemon/powershell
+- Seed: checks/run_checks.ps1 Stage N11 — four peers reported matching sampled actor fields, but the assertion did not connect each remote input to its intended actor
+- Broken assumption: equal logs after distinct inputs prove that each player controls a separate actor
+- Search: `rg -n "network party|sync actor|partyActorUpdate|Input.getController" checks/run_checks.ps1 checks/harness/NetPartyHarness/scripts/main.lemon DropInCoop/scripts/party.lemon`
+- Siblings: Stage N5 not a bug (proves input-slot values arrive, but not which actor responds) · Blue Sphere Stage J not a bug (its runners are a separate special-stage model, not the standard character actor path) · no other direct standard-game actor-causality check found
+- Guard: Stage N12 checks distinct actor addresses and the intended right, left and jump response on all four peers (added; runtime pending); N11 still checks sampled peer-state equality
+
+## 2026-12-15 · multiline-regex-anchor-misses-log-lines · powershell
+- Seed: checks/run_checks.ps1 Stage M2 — the friend joined successfully and wrote later `state=5` lines, but the matcher applied `^` to the whole multiline string and only examined its first line
+- Broken assumption: PowerShell's default regex `^` anchor matches every line in a multiline string
+- Search: `rg -n "(-match|IsMatch|Matches)\s*.*\\\^|Regex\s*\(.*\\\^" checks -g '*.ps1'`
+- Siblings: run_checks.ps1 M2 fixed (`(?m)` added to the four patterns over complete log strings) · run_checks.ps1 N/Y filters not a bug (they split the logs into individual lines before matching)
+- Guard: `checks/run_checks.ps1 -RuntimeOnly -EngineRoot .\sonic3air_online_stable_source -Only M` failed M2 before the multiline fix and passed 2/2 after it
+
+## 2026-12-16 · held-slot-treated-as-empty · cpp
+- Seed: NetplayHost::getCharacterOfSlot - a friend who was reconnecting when the host pressed START was locked in as the slot's default character
+- Broken assumption: a player slot without an active connection has nobody in it (the reservation table that holds the slot was not asked)
+- Search: `grep -n 'connection->isActive() && connection->mPlayerIndex == slot' sonic3air_online_stable_source/Oxygen/oxygenengine/source/oxygen/network/netplay/NetplayHost.cpp`
+- Siblings: NetplayHost.cpp getPlayerName / getPlayerPing / getLobbySlots not a bug (display only: a held slot shows as open, nothing the player chose is lost) · NetplayHost.cpp getPlayerMask not a bug (an absent player must not be simulated)
+- Guard: runtime checks R11/R12 and a core test for SlotReservations::getCharacterOfSlot
+- Lesson: When a slot can be held for someone, every reader that locks in a choice must ask the holding table too.
+
+## 2026-12-16 · assumed-state-never-asserted · js
+- Seed: checks/web_net/run_web_net_checks.mjs startNormalGame - browser-hosted sync checks ran on Data Select, never in a level: one Return tap 3.5 s after the screen opened was ignored while it faded in
+- Broken assumption: a key press followed by a fixed wait means the game has started
+- Search: `grep -rn "key('Return')" checks/web_net/*.mjs`
+- Siblings: checks/web_net/run_web_net_checks.mjs N2 and W2 sessions fixed (use startFromDataSelect) · checks/web_net/run_netplay_chaos.mjs fixed (random keys had been driving menus and leaving the lobby) · run_checks.ps1 and run_lobby_checks.ps1 native stages not a bug (they start a level through test switches)
+- Guard: online_log records mode= and zone=; harness.startFromDataSelect throws unless a level runs
+- Lesson: Assert the screen the measurement needs; a passing sync check on a menu proves nothing about the game.
+
+## 2026-12-16 · build-variants-ship-different-content · powershell
+- Seed: checks/build_web.ps1 - the web build packed no bundled_mods while the Windows package installs and enables DropInCoop, so browser and Windows refused each other (MOD_MISMATCH) and browser games had no co-op
+- Broken assumption: the two builds of one release run the same game content; the Windows side of the cross-play checks runs like a player's download
+- Search: `grep -n 'bundled_mods' checks/build_web.ps1 checks/make_package.ps1 checks/web_net/run_web_net_checks.mjs`
+- Siblings: NetplayManager.cpp browser failure text 'Browsers cannot use mods' fixed (same assumption) · checks/web_net/run_web_net_checks.mjs withNativeGame started with no mods fixed (now set up like the release) · other packaged content (data packages, scripts, config) not a bug (not part of the compatibility identity)
+- Guard: web_net N0/N1c: the Windows side is set up as released and the browser must load its game
+- Lesson: A cross-play test is only worth something if each side is installed the way a player gets it.

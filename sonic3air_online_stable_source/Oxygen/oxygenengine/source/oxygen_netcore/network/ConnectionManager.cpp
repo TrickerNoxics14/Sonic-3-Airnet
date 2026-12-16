@@ -341,8 +341,8 @@ void ConnectionManager::receivedPacketInternal(const std::vector<uint8>& buffer,
 					{
 						case lowlevel::ErrorPacket::ErrorCode::CONNECTION_INVALID:
 						{
-							// Invalidate connection
-							connection->disconnect(NetConnection::DisconnectReason::MANUAL_REMOTE);
+							// A missing transport connection is not an explicit goodbye.
+							connection->disconnect(NetConnection::DisconnectReason::REMOTE_STATE_LOST);
 							return;
 						}
 

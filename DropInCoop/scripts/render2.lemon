@@ -1,15 +1,15 @@
 //# script-feature-level(2)
 
-// Drop-In Co-op: second sprite pass for the lower (player 2) view.
+// Drop-In Co-op: second sprite pass for the friend's view (see "friendview.lemon").
 //
 // The game collects all objects to draw in eight priority lists (starting at 0xffffac00) and renders them in "RenderSprites".
-// For the split screen, the original function runs as usual (upper view, clipped by a viewport), and afterwards the very same lists
-// are rendered a second time with player 2's camera, a vertical offset of one view height, and render queue values shifted down,
-// so that the two passes end up in different render queue ranges which can be clipped by different viewports.
+// While player 2 has its own view, the original function runs as usual (player 1's camera), and afterwards the very same lists are rendered a second time
+// with player 2's camera and render queue values shifted down, so that the two passes end up in different render queue ranges. Each computer then
+// shows only one of the two: the viewports clip the other pass away.
 //
 // The per-object rendering below is a modified copy of "renderNextObject" in general/rendering.lemon.
 
-constant u16 DropIn.QUEUE_SHIFT = 0x1400		// Lower view uses render queues 0x8800 to 0x8bff
+constant u16 DropIn.QUEUE_SHIFT = 0x1400		// The second pass uses render queues 0x8800 to 0x8bff
 
 global u16 dropin.listcount0
 global u16 dropin.listcount1
@@ -23,7 +23,7 @@ global u16 dropin.listcount7
 
 function void DropIn.renderObject2(u16 cameraX, u16 cameraY)
 {
-	u16 renderQueue = 0xa000 - (A4 - 0xffffac00) - dropin.party_render_view * 0x1400
+	u16 renderQueue = 0xa000 - (A4 - 0xffffac00) - DropIn.QUEUE_SHIFT
 
 	u32 objAddress = 0xffff0000 + u16[A4]
 	A0 = objAddress
@@ -35,7 +35,7 @@ function void DropIn.renderObject2(u16 cameraX, u16 cameraY)
 
 	// Shift the sprite priority, which is used by some of the replacement sprite renderers to calculate a render queue
 	u16 backupPriority = objA0.sprite_priority
-	objA0.sprite_priority = backupPriority + dropin.party_render_view * 0x1400
+	objA0.sprite_priority = backupPriority + DropIn.QUEUE_SHIFT
 
 	DropIn.renderObject2Inner(cameraX, cameraY, renderQueue)
 
@@ -216,9 +216,8 @@ function void DropIn.drawZoneOverlays2(u16 cameraX, u16 cameraY)
 
 function void DropIn.renderSpritesPass2()
 {
-	dropin.party_render_view = 1
-	u16 cameraX = camera.position.x.u16.player2 - (DropIn.partyCount() > 2 && DropIn.fourViewRequested() ? getScreenWidth() / 2 : 0)
-	u16 cameraY = camera.position.y.u16.player2 - (DropIn.partyCount() > 2 && DropIn.fourViewRequested() ? 0 : DropIn.lowerTop())		// The lower view starts one view height further down (online: at the top)
+	u16 cameraX = camera.position.x.u16.player2
+	u16 cameraY = camera.position.y.u16.player2
 
 	if (global.level_started != 0)
 	{
@@ -245,114 +244,38 @@ function void DropIn.renderSpritesPass2()
 	}
 }
 
-function void DropIn.renderSpritesPassParty(u8 view)
-{
-	if (view == 1)
-	{
-		DropIn.renderSpritesPass2()
-		return
-	}
-	dropin.party_render_view = view
-	u16 cameraX = DropIn.partyViewCameraX(view) - ((view & 1) ? getScreenWidth() / 2 : 0)
-	u16 cameraY = DropIn.partyViewCameraY(view) - ((view & 2) ? getScreenHeight() / 2 : 0)
-	D7 = 0xffff
-	D6 = 0
-	A6 = 0xfffff800
-	A5 = 0xffffac00
-	while (A5 < 0xffffb000)
-	{
-		if (u16[A5] > 0)
-		{
-			A4 = A5 + 2
-			while (u16[A5] > 0)
-			{
-				DropIn.renderObject2(cameraX, cameraY)
-				u16[A5] -= 2
-			}
-		}
-		A5 += 0x80
-	}
-}
-
-function void DropIn.setupFourViewSpriteClips()
-{
-	for (u8 view = 0; view < 4; ++view)
-	{
-		u16 x = (view & 1) ? getScreenWidth() / 2 : 0
-		u16 y = (view & 2) ? getScreenHeight() / 2 : 0
-		u16 width = getScreenWidth() / 2
-		u16 height = getScreenHeight() / 2
-		u16 shift = view * 0x1400
-		// Four per-view ranges below 0x4000 intersect the custom plane queue. Keep
-		// viewport commands after every plane and clip the normal object lists only.
-		Renderer.setViewport(x, y, width, height, 0x9bff - shift)
-		Renderer.resetViewport(0xa001 - shift)
-	}
-}
-
 
 //# address-hook(0x01ad20)
 function void RenderSprites()
 {
-	if (!dropin.split_active)
+	if (!dropin.friend_view)
 	{
 		base.RenderSprites()
-		return
-	}
-	if (DropIn.partyCount() > 2 && DropIn.fourViewRequested())
-	{
-		DropIn.saveListCounts()
-		base.RenderSprites()
-		DropIn.restoreListCounts()
-		DropIn.renderSpritesPassParty(1)
-		DropIn.restoreListCounts()
-		DropIn.renderSpritesPassParty(2)
-		DropIn.restoreListCounts()
-		DropIn.renderSpritesPassParty(3)
-		DropIn.setupFourViewSpriteClips()
-		DropIn.drawFourPlayerHud()
 		return
 	}
 
 	DropIn.saveListCounts()
-	base.RenderSprites()			// Upper view, using player 1's camera
+	base.RenderSprites()			// Player 1's camera
 	DropIn.restoreListCounts()
-	DropIn.renderSpritesPass2()		// Lower view, using player 2's camera
+	DropIn.renderSpritesPass2()		// Player 2's camera
 
-	// Clip each pass to its view, by way of render queue ranges
-	//  - Local split screen: the upper view is the top part of the screen, the lower view the bottom part
-	//  - Online: the host only sees the upper pass (whole screen), the friend only the lower pass (whole screen);
-	//    the pass that is not shown gets clipped away to a spot outside of the screen
+	// Show only one of the two passes, by way of render queue ranges: the host sees player 1's, the friend player 2's.
+	// The pass that is not shown gets clipped away to a spot outside of the screen.
 	u16 width = getScreenWidth()
 	u16 height = getScreenHeight()
-	u16 upperY = 0
-	u16 upperH = DropIn.localViewHeight()
-	u16 lowerY = DropIn.localViewHeight()
-	u16 lowerH = height - DropIn.localViewHeight()
-	if (DropIn.role() == 1)
-	{
-		upperH = height
-		lowerY = 0x2000
-		lowerH = 8
-	}
-	else if (DropIn.role() == 2)
-	{
-		upperY = 0x2000
-		upperH = 8
-		lowerY = 0
-		lowerH = height
-	}
-	Renderer.setViewport(0, upperY, width, upperH, 0x4001)									// Extra sprites of the zone for the upper view (queue 0x8000)
+	bool host = (DropIn.role() == 1)
+	u16 firstY = host ? 0 : 0x2000			// Player 1's pass
+	u16 firstH = host ? height : 8
+	u16 secondY = host ? 0x2000 : 0		// Player 2's pass
+	u16 secondH = host ? 8 : height
+	Renderer.setViewport(0, firstY, width, firstH, 0x4001)				// Extra sprites of the zone, player 1's pass (queue 0x8000)
 	Renderer.resetViewport(0x77fe)
-	Renderer.setViewport(0, lowerY, width, lowerH, 0x77ff)									// ... and for the lower view (queue 0x7800)
+	Renderer.setViewport(0, secondY, width, secondH, 0x77ff)				// ... and player 2's pass (queue 0x7800)
 	Renderer.resetViewport(0x7c01)
-	Renderer.setViewport(0, upperY, width, upperH, 0x7c02)
+	Renderer.setViewport(0, firstY, width, firstH, 0x7c02)
 	Renderer.resetViewport(0x87fe)
-	Renderer.setViewport(0, lowerY, width, lowerH, 0x87ff)									// Lower view sprites
+	Renderer.setViewport(0, secondY, width, secondH, 0x87ff)				// Player 2's sprites
 	Renderer.resetViewport(0x8c01)
-	Renderer.setViewport(0, upperY, width, upperH, 0x9bff)									// Upper view sprites
+	Renderer.setViewport(0, firstY, width, firstH, 0x9bff)				// Player 1's sprites
 	Renderer.resetViewport(0xa001)
-
-	if (!DropIn.net())
-		DropIn.drawSplitHud()
 }

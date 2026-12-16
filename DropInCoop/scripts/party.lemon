@@ -179,9 +179,6 @@ function bool DropIn.joinParty(u8 index)
 			dropin.party_rescue3 = 0
 			dropin.party_cooldown3 = 0
 			dropin.party_wants3 = true
-			// A player who joins again may be somewhere else: the four-view camera and plane state must start over from this player
-			dropin.camera3.valid = false
-			dropin.view3.state_valid = false
 			if (newPlayer)
 			{
 				dropin.rings3 = 0
@@ -198,8 +195,6 @@ function bool DropIn.joinParty(u8 index)
 			dropin.party_rescue4 = 0
 			dropin.party_cooldown4 = 0
 			dropin.party_wants4 = true
-			dropin.camera4.valid = false
-			dropin.view4.state_valid = false
 			if (newPlayer)
 			{
 				dropin.rings4 = 0
@@ -245,7 +240,7 @@ function void DropIn.updateParty()
 				dropin.party_wants4 = false
 			}
 		}
-		else if (player == 0 && ((input & CONTROL_START) || (index == 2 ? dropin.party_wants3 : dropin.party_wants4)))
+		else if (player == 0 && ((input & CONTROL_START) || (DropIn.netSlotActive(index)) || (index == 2 ? dropin.party_wants3 : dropin.party_wants4)))
 			DropIn.joinParty(index)
 		else if (player != 0)
 		{

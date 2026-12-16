@@ -60,7 +60,7 @@ try {
     $lobbyReport = Join-Path $checksDir "lobby_checks_report.txt"
     if (Test-Path -LiteralPath $lobbyReport) {
         foreach ($line in Get-Content -LiteralPath $lobbyReport) {
-            if ($line -match '^(PASS|FAIL)s+') { $results.Add($line.Trim()) }
+            if ($line -match '^(PASS|FAIL)\s+') { $results.Add($line.Trim()) }
         }
     }
     if ($lobbyExitCode -ne 0) { throw "Lobby checks (stage P) returned exit code $lobbyExitCode" }

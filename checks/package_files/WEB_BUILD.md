@@ -17,7 +17,8 @@ Sonic 3 A.I.R. source (`sonic3air_online_stable_source/Oxygen/sonic3air/build/_e
 2. Build the Windows game once (the web packaging uses its `-pack` option and one short start to create the data packages
    and the compiled scripts).
 3. `powershell -File checks\build_web.ps1 -EmsdkDir <path of emsdk>` builds from scratch (about 3 minutes) into
-   `web_build\` in the workspace root. That folder is untracked. Parameters: `-OutDir`, `-PackExe`, `-Jobs`.
+   `web_build\` in the workspace root. That folder is untracked. Parameters: `-OutDir`, `-PackExe`, `-Jobs`, `-Version`.
+   The build embeds the nearest Git release tag in the System tab's Update section. Pass `-Version 1.3.5` (using the intended release number) when building before tagging or without Git release tags.
    Write the SDK folder with backslashes, and start the script in a normal PowerShell window: from Git Bash the SDK
    writes its PATH in MSYS form and the script stops with "emcmake is not recognized".
    The SDK's clang/wasm-opt on Windows sometimes crashes at random; the script re-runs ninja up to 4 times.
@@ -129,4 +130,4 @@ also speaks UDP to Windows games, so browser and Windows players can be in the s
   The in-game file manager (Options) can export/import files. A right click in the game opens a small menu whose "Open saved data folder" and "Open mods folder" entries open the same file manager in that folder (a browser cannot start the computer's own file manager).
 - Remastered music: not included.
 - Sound starts after the first click/key on the page (browser autoplay rules).
-- No mods, and the local split-screen mod is not part of this build. Online play needs a relay (above).
+- No mods besides the co-op scripts of online play. Online play needs a relay (above).

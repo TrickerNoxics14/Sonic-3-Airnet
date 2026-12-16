@@ -1,0 +1,475 @@
+//# script-feature-level(2)
+
+// Drop-In Co-op: the cameras of online play.
+//
+// With two players online, both computers run exactly the same game and each shows its own player: the host sees the game's regular screen (player 1), the friend
+// sees player 2's camera on the whole screen.
+// How the friend's view is made (script only, the engine is not modified):
+//  - Player 2 gets its own camera, updated with the game's own camera code (camera.position.*.player2). It runs on both computers, because objects and rings are
+//    loaded around it too and the two games must stay identical.
+//  - On the friend's computer both planes get re-filled every frame with the area of player 2's view (see "planes2.lemon") and are shown through custom plane rects,
+//    with their own scroll offsets.
+//
+// The view is not switched on and off in quick succession (that is hard on the eyes):
+//  - It only starts once everything was fine for a moment.
+//  - Short pauses (e.g. a camera lock) need to last a while before it ends.
+//  - While player 2 is dead or respawning, player 2's camera simply stays where it is.
+//
+// With three or four players there is one camera for everybody (see "UpdateCamera" below).
+
+constant u16 DropIn.VIEW_ON_DELAY = 30			// Frames everything has to be fine before the friend gets its own view
+constant u16 DropIn.VIEW_OFF_DELAY = 60			// Frames a pause condition has to last before the friend goes back to the host's view
+constant u16 DropIn.RESPAWN_TIMEOUT = 600		// Frames player 2 may be dead / respawning before the friend goes back to the host's view
+
+global bool dropin.friend_view					// Player 2 has a camera of its own right now (the same on both computers)
+global bool dropin.view_was_active
+global bool dropin.camera2_initialized
+global bool dropin.camera2_frozen				// Set while player 2 is dead or respawning
+global u16  dropin.bottom2						// Player 2's level bottom border
+global u16  dropin.view_timer					// Counts frames towards switching the friend's view on or off
+global u16  dropin.respawn_timer
+global u16  dropin.p1_x
+global u16  dropin.p1_y
+global s16  dropin.panning2						// Camera panning of player 2 (see "DropIn.updateCamera2")
+
+
+// Conditions without which the friend has no view of its own; these end it right away
+function bool DropIn.friendViewPossible()
+{
+	if (!DropIn.net() || DropIn.partyCount() > 2 || !dropin.joined)
+		return false
+
+	// The "Screen Zoom-in" mod resizes the screen every frame, which this view cannot work with
+	if (Mods.isModActive("screen-zoom-in"))
+	{
+		dropin.dbg_reason = 8
+		return false
+	}
+	if (global.game_mode != 0x0c || competition_mode.active != 0)
+		return false
+	if (u32[DropIn.P2] == 0)
+		return false
+
+	// Only zones that were verified to work so far, and only in regular gameplay
+	if (!DropIn.isZoneSupported())
+		return false
+	// The intro of Angel Island 1 is not a started level yet, but player 2 gets its own view there already (see "DropIn.getScrollProfile")
+	if (global.level_started <= 0 && DropIn.getScrollProfile() != DropIn.PROFILE_AIZ1_INTRO)
+		return false
+
+	// AIZ 1 starts with the burnt intro area, which uses different level graphics; the regular ones get loaded once player 1's camera
+	// gets past it (at the same time, the camera routine advances to 0x04) -- a view further ahead could not be drawn before that
+	if (global.zone_act == 0x0000 && camera.update_routine < 0x04 && DropIn.getScrollProfile() != DropIn.PROFILE_AIZ1_INTRO)
+	{
+		dropin.dbg_reason = 1
+		return false
+	}
+
+	// Special scrolling (like the fire in AIZ 1 or the airship in AIZ 2) can only be shown with one camera
+	if (!DropIn.isScrollingSupported())
+	{
+		dropin.dbg_reason = 6
+		return false
+	}
+
+	// Player 1 is dying or drowning: the level restarts soon
+	if (u8[DropIn.P1 + 0x05] >= base_state.DIED || u8[0xffffee30] != 0)
+	{
+		dropin.dbg_reason = 5
+		return false
+	}
+	return true
+}
+
+// Conditions that pause the friend's view (cutscenes, camera locks)
+function bool DropIn.friendViewPaused()
+{
+	// Player 2 alone not being controllable does not matter here: that happens during regular play too (e.g. on a mushroom)
+	if (player1.camera_lock != 0 || camera.use_forced_target != 0 || player1.control_override != 0)
+	{
+		dropin.dbg_reason = 3
+		return true
+	}
+	return false
+}
+
+// Is player 2 playing right now (i.e. not dead and not respawning)?
+function bool DropIn.isPlayer2Active()
+{
+	if (u8[DropIn.P2 + 0x05] >= base_state.DIED)
+		return false
+	return (tails.ai_routine == 0x04 || tails.ai_routine == 0x06 || tails.ai_routine == 0x08)
+}
+
+// Forget everything about player 2's view, so it gets set up again from player 2's position
+function void DropIn.resetView2()
+{
+	dropin.panning2 = 0
+	dropin.view2.state_valid = false
+	dropin.camera2_initialized = false
+	dropin.om2.valid = false
+	dropin.rings2.valid = false
+}
+
+function void DropIn.startFriendView()
+{
+	++dropin.dbg_toggle
+	dropin.friend_view = true
+	dropin.view_timer = 0
+	dropin.respawn_timer = 0
+	dropin.camera2_frozen = false
+	DropIn.resetView2()
+}
+
+function void DropIn.endFriendView()
+{
+	++dropin.dbg_toggle
+	dropin.friend_view = false
+	dropin.view_timer = 0
+	dropin.respawn_timer = 0
+	dropin.camera2_frozen = false
+	DropIn.resetView2()
+}
+
+// Decides whether player 2 has a view of its own in this frame
+function void DropIn.updateFriendViewState()
+{
+	dropin.dbg_reason = 0
+	bool possible = DropIn.friendViewPossible()
+
+	if (!dropin.friend_view)
+	{
+		// Start only after everything was fine for a moment
+		bool ready = possible && !DropIn.friendViewPaused()
+		if (ready && tails.ai_routine != 0x06 && tails.ai_routine != 0x08)
+		{
+			dropin.dbg_reason = 2
+			ready = false
+		}
+		if (ready && !DropIn.isPlayer2Active())
+		{
+			dropin.dbg_reason = 2
+			ready = false
+		}
+
+		dropin.view_timer = ready ? (dropin.view_timer + 1) : 0
+		if (dropin.view_timer >= DropIn.VIEW_ON_DELAY)
+			DropIn.startFriendView()
+		return
+	}
+
+	if (!possible)
+	{
+		DropIn.endFriendView()
+		return
+	}
+
+	// Pauses only end the view if they last for a while
+	dropin.view_timer = DropIn.friendViewPaused() ? (dropin.view_timer + 1) : 0
+	dropin.respawn_timer = DropIn.isPlayer2Active() ? 0 : (dropin.respawn_timer + 1)
+	if (dropin.view_timer >= DropIn.VIEW_OFF_DELAY || dropin.respawn_timer >= DropIn.RESPAWN_TIMEOUT)
+		DropIn.endFriendView()
+}
+
+
+// Level bottom border for player 2's camera
+//  -> The game changes the bottom border depending on the camera position; it gets evaluated for player 2's camera here where possible
+function u16 DropIn.getBottomTarget2()
+{
+	if (global.zone_act == 0x0000 && (camera.update_routine == 0x04 || camera.update_routine == 0x06))
+	{
+		// Same as "fn01caae" in AIZ 1, with player 2's camera
+		u16 x = camera.position.x.u16.player2 + getScreenExtend()
+		u32 address = 0x01c60a
+		u32 entry = 0
+		while (true)
+		{
+			entry = u32[address]
+			address += 4
+			if (x <= u16(entry))
+			{
+				// Additional check for the area at the first Giant Ring
+				if (address == 0x01c612 && u16[DropIn.P2 + 0x10] >= 0x1b80)
+					continue
+				break
+			}
+		}
+		return u16(entry >> 16) & 0x7fff
+	}
+	return move_area.bottom.target
+}
+
+// Moves player 2's bottom border towards its target (same as in "UpdateCameraBoundsInLevel")
+function void DropIn.updateBounds2()
+{
+	u16 target = DropIn.getBottomTarget2()
+	if (!dropin.camera2_initialized)
+	{
+		dropin.bottom2 = target
+	}
+	else if (target > dropin.bottom2)
+	{
+		u16 speed = 2
+		if (camera.position.y.u16.player2 + 8 >= dropin.bottom2 && (u8[DropIn.P2 + 0x2a] & char.flag.IN_AIR))
+			speed = 8
+		u16 raised = dropin.bottom2 + speed
+		dropin.bottom2 = (raised < target) ? raised : target
+	}
+	else if (target < dropin.bottom2)
+	{
+		if (camera.position.y.u16.player2 > target)
+			dropin.bottom2 = camera.position.y.u16.player2 & 0xfffe
+		u16 lowered = dropin.bottom2 - 2
+		dropin.bottom2 = (s16(lowered) > s16(target)) ? lowered : target
+	}
+
+	// Player 2's set of camera bounds (only used in Competition mode otherwise)
+	move_area.left.player2 = move_area.left
+	move_area.right.player2 = move_area.right
+	level.vertical_wrap.player2 = level.vertical_wrap
+	move_area.bottom.current.player2 = dropin.bottom2
+}
+
+
+function void DropIn.initCamera2()
+{
+	DropIn.updateBounds2()
+
+	s16 left = s16(move_area.left)
+	s16 right = max(left, s16(move_area.right) - s16(getScreenWidth() - 320))
+	s16 top = s16(level.vertical_wrap)
+	s16 bottom = max(top, s16(dropin.bottom2))
+
+	s16 x = clamp(s16(u16[DropIn.P2 + 0x10]) - s16(getScreenWidth() / 2 - 8), left, right)
+	s16 y = clamp(s16(u16[DropIn.P2 + 0x14]) - 0x30, top, bottom)
+	camera.position.x.player2 = u32(u16(x)) << 16
+	camera.position.y.player2 = u32(u16(y)) << 16
+	camera.locktime.player2 = 0
+	dropin.camera2_initialized = true
+}
+
+
+// Runs the game's own camera logic for player 2, using the player 2 camera variables
+function void DropIn.updateCamera2()
+{
+	if (!dropin.camera2_initialized)
+		DropIn.initCamera2()
+	else
+		DropIn.updateBounds2()
+
+	// These two globals are state of player 1's camera, so protect them
+	//  -> Player 2 gets its own camera panning (the "Extended Camera" setting of the game, which looks ahead in the running direction)
+	s16 backupOffsetX = globalCameraOffsetX
+	s16 backupPanning = currentCameraPanning
+	globalCameraOffsetX = 0
+	currentCameraPanning = dropin.panning2
+
+	// The game holds the camera for a moment after a spindash, by looking up the character's earlier positions in a history that only exists
+	// for player 1 (and for player 2 in Competition mode). Without it, the camera would jump to a random place, so this is not used for player 2.
+	camera.locktime.player2 = 0
+
+	A0 = DropIn.P2
+	A1 = 0xffffee60
+	A2 = 0xffffee1c
+	A4 = 0xffffee04
+	A5 = 0xffffee28
+	A6 = 0xffffe400
+	UpdateCameraPositionX()
+	dropin.panning2 = currentCameraPanning
+
+	A0 = DropIn.P2
+	A1 = 0xffffee64
+	A2 = 0xffffee1c
+	A4 = 0xffffee06
+	D3.u16 = camera.yoffset.tails
+	UpdateCameraPositionY()
+
+	globalCameraOffsetX = backupOffsetX
+	currentCameraPanning = backupPanning
+}
+
+
+// Player 1's position after the objects update, before any camera code ran
+//# address-hook(0x01aada)
+function void UpdateGameObjects()
+{
+	DropIn.forceNetSettings()
+	if (DropIn.net() != dropin.was_net)
+	{
+		// Going online or coming back offline: start over
+		dropin.was_net = DropIn.net()
+		if (dropin.friend_view)
+			DropIn.endFriendView()
+	}
+	base.UpdateGameObjects()
+	DropIn.updateBossTracking()
+	DropIn.updateTeamwork()
+	DropIn.updateParty()
+	DropIn.updateTeamFeatures()
+	DropIn.drawTeamFeatures()
+	dropin.p1_x = u16[DropIn.P1 + 0x10]
+	dropin.p1_y = u16[DropIn.P1 + 0x14]
+}
+
+//# address-hook(0x01bfb0)
+function void UpdateCamera()
+{
+	if (DropIn.partyCount() > 2)
+	{
+		// One camera for three or four players: it looks at the middle of those who are close enough to player 1 to be on the same screen
+		if (dropin.friend_view)
+			DropIn.endFriendView()
+		u16 savedX = u16[DropIn.P1 + 0x10]
+		u16 savedY = u16[DropIn.P1 + 0x14]
+		s32 minX = savedX
+		s32 maxX = savedX
+		s32 minY = savedY
+		s32 maxY = savedY
+		for (u8 index = 1; index < 4; ++index)
+		{
+			u32 player = index == 1 ? DropIn.P2 : DropIn.partyPlayer(index)
+			if (player != 0 && u8[player + 5] < base_state.DIED && (index != 1 || (u8[player + 0x2e] & control_flag.DISABLE_INTERACTION) == 0) && abs(s16(u16[player + 0x10] - savedX)) < getScreenWidth() && abs(s16(u16[player + 0x14] - savedY)) < getScreenHeight())
+			{
+				minX = min(minX, u16[player + 0x10])
+				maxX = max(maxX, u16[player + 0x10])
+				minY = min(minY, u16[player + 0x14])
+				maxY = max(maxY, u16[player + 0x14])
+			}
+		}
+		if (!DropIn.bossViewActive())
+		{
+			u16[DropIn.P1 + 0x10] = (minX + maxX) / 2
+			u16[DropIn.P1 + 0x14] = (minY + maxY) / 2
+		}
+		base.UpdateCamera()
+		u16[DropIn.P1 + 0x10] = savedX
+		u16[DropIn.P1 + 0x14] = savedY
+		return
+	}
+	DropIn.updateFriendViewState()
+
+	// Other mods with a shared camera (like Co-op Deluxe) move player 1's position towards player 2 while the camera updates,
+	// so that the camera shows both. While player 2 has its own view, player 1's camera must follow only player 1: use player 1's real position,
+	// and put player 2 at the same spot, so that a shared camera called from here has nothing to move towards.
+	bool positionsReplaced = dropin.friend_view
+	u16 backupX1 = u16[DropIn.P1 + 0x10]
+	u16 backupY1 = u16[DropIn.P1 + 0x14]
+	u16 backupX2 = u16[DropIn.P2 + 0x10]
+	u16 backupY2 = u16[DropIn.P2 + 0x14]
+	if (positionsReplaced)
+	{
+		u16[DropIn.P1 + 0x10] = dropin.p1_x
+		u16[DropIn.P1 + 0x14] = dropin.p1_y
+		u16[DropIn.P2 + 0x10] = dropin.p1_x
+		u16[DropIn.P2 + 0x14] = dropin.p1_y
+	}
+
+	base.UpdateCamera()
+
+	if (positionsReplaced)
+	{
+		u16[DropIn.P1 + 0x10] = backupX1
+		u16[DropIn.P1 + 0x14] = backupY1
+		u16[DropIn.P2 + 0x10] = backupX2
+		u16[DropIn.P2 + 0x14] = backupY2
+	}
+
+	if (dropin.friend_view)
+	{
+		if (DropIn.isPlayer2Active())
+		{
+			// Back from a respawn: jump to player 2's new position right away, instead of scrolling all the way there
+			if (dropin.camera2_frozen)
+			{
+				dropin.camera2_frozen = false
+				DropIn.resetView2()
+			}
+
+			// Preserve the player 1 state that the camera code touches
+			u32 backupA0 = A0
+			DropIn.updateCamera2()
+			A0 = backupA0
+		}
+		else
+		{
+			// Player 2 is dead or respawning: its view stays where it is
+			dropin.camera2_frozen = true
+		}
+	}
+}
+
+
+// Sets up the plane rects and scroll offsets of the friend's view; called each frame after the level display update
+function void DropIn.setupFriendView()
+{
+	u16 width = getScreenWidth()
+	u16 height = getScreenHeight()
+
+	// Zones may have set up their own plane rects for the single view (e.g. to keep the background from blurring); remove those
+	Renderer.resetCustomPlaneConfigurations()
+
+	// Line scroll offsets of player 2's view, see "DropIn.prepareView2"
+	for (u16 line = 0; line < height; ++line)
+	{
+		u32 entry = u32[DropIn.SCRATCH_SCROLL2 + line * 4]
+		Renderer.setScrollOffsetH(3, line, (-s16(entry >> 16)) & 0x0fff)
+		Renderer.setScrollOffsetH(2, line, (-s16(entry & 0xffff)) & 0x0fff)
+	}
+
+	// Replace the default planes by our rects
+	Renderer.enableDefaultPlane(0, false)
+	Renderer.enableDefaultPlane(1, false)
+	Renderer.enableDefaultPlane(2, false)
+	Renderer.enableDefaultPlane(3, false)
+
+	// Scroll sets 2 (plane B) and 3 (plane A)
+	Renderer.setupPlane(0, 0, width, height, 0x00, 2, 0x1000)
+	Renderer.setupPlane(0, 0, width, height, 0x01, 3, 0x2000)
+	Renderer.setupPlane(0, 0, width, height, 0x10, 2, 0x3000)
+	Renderer.setupPlane(0, 0, width, height, 0x11, 3, 0x4000)
+
+	// Vertical scroll offsets (one per 16 pixel column)
+	for (u8 column = 0; column < 0x20; ++column)
+	{
+		Renderer.setScrollOffsetV(0, column, camera.background.y.u16 & 0x0f)		// Plane B of the game's own scroll sets
+		Renderer.setScrollOffsetV(1, column, camera.foreground.y.u16 & 0x0f)		// Plane A of the game's own scroll sets
+		Renderer.setScrollOffsetV(2, column, dropin.view2.bg_y & 0x0f)				// Plane B of player 2's view
+		Renderer.setScrollOffsetV(3, column, dropin.view2.fg_y & 0x0f)				// Plane A of player 2's view
+	}
+}
+
+
+//# address-hook(0x04e408)
+function void UpdateLevelDisplay()
+{
+	// Player 2's view first: this runs the zone's scrolling code with player 2's camera, the regular update below then does the same for player 1
+	if (dropin.friend_view)
+		DropIn.prepareView2()
+
+	base.UpdateLevelDisplay()
+
+	// The level display update may have just started something this view does not support (e.g. the fire in AIZ 1)
+	if (dropin.friend_view && !DropIn.isScrollingSupported())
+		DropIn.endFriendView()
+
+	// The host keeps seeing the regular view (the planes are not touched at all), only the friend sees player 2's view
+	if (dropin.friend_view && DropIn.role() != 1)
+	{
+		DropIn.setupFriendView()
+		dropin.view_was_active = true
+	}
+	else if (dropin.view_was_active)
+	{
+		dropin.view_was_active = false
+		DropIn.restoreSingleViewPlanes()
+	}
+}
+
+
+// Hide the small "ghost" that shows where player 2 is when he is off screen, as long as player 2 has joined (it comes back when he leaves)
+function bool Standalone.drawCharacterSprite(u8 character, u8 variant, s16 px, s16 py, bool asSmallGhost)
+{
+	if (asSmallGhost && dropin.joined)
+		return true
+	return base.Standalone.drawCharacterSprite(character, variant, px, py, asSmallGhost)
+}

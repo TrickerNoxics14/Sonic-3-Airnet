@@ -20,6 +20,8 @@
 #include "oxygen/simulation/EmulatorInterface.h"
 #include "oxygen/simulation/Simulation.h"
 #include "oxygen/simulation/SimulationState.h"
+#include <algorithm>
+#include <iterator>
 
 #include "oxygen_netcore/serverclient/NetplaySetupPackets.h"
 #include "oxygen_netcore/serverclient/Packets.h"
@@ -104,6 +106,12 @@ bool NetplayClient::startRelayFallback(const char* why)
 
 void NetplayClient::updateConnection(float deltaSeconds)
 {
+	if (mAwaitingRepair && !mReceivingJoinState && mState == State::GAME_RUNNING && mHostVerified && mHostConnection.getState() == NetConnection::State::CONNECTED)
+	{
+		const uint32 now = std::max<uint32>(SDL_GetTicks(), 1);
+		if (NetplaySync::shouldSendRepairRequest(mAwaitingRepair, now, mRepairRequestTicks))
+			requestStateRepair(mRepairRequestedFrame, "retrying a repair that has not started");
+	}
 #ifdef PLATFORM_WEB
 	// How long no new frame came from the host (what a player who waits for a stalled host sees)
 	mStarvation.update(mState == State::GAME_RUNNING && !mReceivingJoinState, mNextFrameNumber, deltaSeconds);
@@ -160,7 +168,7 @@ void NetplayClient::updateConnection(float deltaSeconds)
 	{
 		mReconnectAddress = mHostConnection.getRemoteAddress();
 		if (!mResumeSession)
-			mReconnectRemaining = 90.0f;
+			mReconnectRemaining = NetplayLobby::GAME_RECONNECT_SECONDS;
 		mResumeSession = true;
 		mReceivingJoinState = false;
 		mNextFrameNumber = 0;
@@ -185,11 +193,22 @@ void NetplayClient::updateConnection(float deltaSeconds)
 
 	// The connection to the host broke while we were waiting in its lobby: try to come back to the same slot for a while
 	//  -> Not if the host closed the lobby on purpose (it said so), that is a different message
-	if (mState == State::CONNECTED && mHostVerified && mLobbyKnown && !mLobbyRejoin && !mResumeSession)
+	// The authenticated slot is known even if the first lobby state has not arrived yet.
+	if (mState == State::CONNECTED && mHostVerified && !mLobbyRejoin && !mResumeSession)
 	{
 		const NetConnection::State connectionState = mHostConnection.getState();
 		const bool hostSaidGoodbye = (connectionState == NetConnection::State::DISCONNECTED && mHostConnection.getDisconnectReason() == NetConnection::DisconnectReason::MANUAL_REMOTE);
-		if ((connectionState == NetConnection::State::DISCONNECTED || connectionState == NetConnection::State::EMPTY) && !hostSaidGoodbye)
+		// Developer test: stay away for some seconds, so that the host notices the loss and can go on without this player
+		bool stayingAway = false;
+		if (connectionState == NetConnection::State::DISCONNECTED || connectionState == NetConnection::State::EMPTY)
+		{
+			if (const char* awaySeconds = TestHooks::getEnv("S3AIR_NETPLAY_TEST_REJOIN_DELAY"))
+			{
+				mTestAwaySeconds += deltaSeconds;
+				stayingAway = (mTestAwaySeconds < (float)atof(awaySeconds));
+			}
+		}
+		if ((connectionState == NetConnection::State::DISCONNECTED || connectionState == NetConnection::State::EMPTY) && !hostSaidGoodbye && !stayingAway)
 		{
 			mReconnectAddress = mHostConnection.getRemoteAddress();
 			mLobbyRejoin = true;
@@ -202,6 +221,19 @@ void NetplayClient::updateConnection(float deltaSeconds)
 			mNetplayManager.mLastErrorMessage = "Connection lost. Reconnecting to the lobby...";
 			RMX_LOG_INFO("Netplay client: lost the lobby connection, trying to come back to player slot " << (int)(mLobbyYourSlot + 1));
 		}
+	}
+
+	// Authentication can complete before the first lobby state or game snapshot.
+	// Keep the original deadline when another transport breaks in that interval.
+	if ((mResumeSession || mLobbyRejoin) && mState == State::CONNECTED &&
+		(mHostConnection.getState() == NetConnection::State::DISCONNECTED || mHostConnection.getState() == NetConnection::State::EMPTY) &&
+		mHostConnection.getDisconnectReason() != NetConnection::DisconnectReason::MANUAL_REMOTE)
+	{
+		mHostConnection.clear();
+		beginConnectTo(mReconnectAddress);
+		mState = State::CONNECT_TO_HOST;
+		mTimedState = State::NONE;
+		mStateTimer = 0.0f;
 	}
 
 	if (mReconnectRemaining > 0.0f)
@@ -317,16 +349,19 @@ void NetplayClient::updateConnection(float deltaSeconds)
 		case State::REGISTERED:
 		{
 			// Check registration
-			if (mRegistrationRequest.hasResponse())
+			if (mRegistrationRequest.hasResponse() && !mRegistrationRequest.mResponse.mSuccess)
 			{
-				if (!mRegistrationRequest.mResponse.mSuccess)
-					{
-						mServerKnewNoHost = true;
-						if (startRelayFallback("the game server does not know this code"))
-							break;
-						fail(NetplayFailure::Reason::WRONG_CODE, "The game server does not know this code.");
-						break;
-					}
+				// A LAN-only host isn't registered. Give its discovery reply time
+				// to arrive even when the public server answers first.
+				if (!mServerKnewNoHost)
+				{
+					mServerKnewNoHost = true;
+					mStateTimer = 0.0f;
+				}
+				if (mStateTimer < 1.5f)
+					break;
+				if (!startRelayFallback("the game server does not know this code"))
+					fail(NetplayFailure::Reason::WRONG_CODE, "The game server does not know this code.");
 			}
 			break;
 		}
@@ -396,7 +431,8 @@ bool NetplayClient::onReceivedGameServerPacket(ReceivedPacketEvaluation& evaluat
 				return true;	// Already connecting (e.g. found the host in the same network)
 
 			// Connect to the given address
-				beginConnectTo(SocketAddress(packet.mConnectToIP, packet.mConnectToPort));
+			RMX_LOG_INFO("Netplay client: the game server introduced the host");
+			beginConnectTo(SocketAddress(packet.mConnectToIP, packet.mConnectToPort));
 			mState = State::CONNECT_TO_HOST;
 			return true;
 		}
@@ -461,11 +497,7 @@ void NetplayClient::collectStalledPlayers(std::vector<NetplayStall::Waiting>& ou
 
 bool NetplayClient::canBeginNextFrame(uint32 frameNumber)
 {
-	// Don't proceed beyond the latest received frame number
-	if (mState != State::GAME_RUNNING || mReceivingJoinState || frameNumber >= mNextFrameNumber)
-		return false;
-
-	return true;
+	return NetplaySync::canRunFrame(mState == State::GAME_RUNNING, mReceivingJoinState, mAwaitingRepair, frameNumber, mNextFrameNumber);
 }
 
 void NetplayClient::onFrameUpdate(ControlsIn& controlsIn, uint32 frameNumber)
@@ -493,33 +525,15 @@ void NetplayClient::onFrameUpdate(ControlsIn& controlsIn, uint32 frameNumber)
 			FILE* f = fopen((std::string(getenv("APPDATA") ? getenv("APPDATA") : ".") + "/Sonic3AIR/client_compare.txt").c_str(), "a");
 			if (nullptr != f)
 			{
-				const auto hostIt = mHostStateHashes.find(frameNumber);
-				fprintf(f, "frame %u own %08x host %s%08x\n", frameNumber, ownHash, (hostIt == mHostStateHashes.end()) ? "(none) " : "", (hostIt == mHostStateHashes.end()) ? 0 : hostIt->second);
+				uint32 hostHash = 0;
+				const bool hasHostHash = mStateHashPairer.findHost(frameNumber, hostHash);
+				fprintf(f, "frame %u own %08x host %s%08x\n", frameNumber, ownHash, hasHostHash ? "" : "(none) ", hostHash);
 				fclose(f);
 			}
 		}
-		mOwnStateHashes[frameNumber] = ownHash;
-		const auto it = mHostStateHashes.find(frameNumber);
-		if (it != mHostStateHashes.end())
-		{
-			if (it->second == ownHash)
-			{
-				mLastSyncOkFrame = frameNumber;
-			}
-			else if (!mAwaitingRepair || frameNumber >= mRepairRequestedFrame + 600)	// a lost request is retried after about ten seconds
-			{
-				RMX_LOG_INFO("Netplay client: game state differs from the host at frame " << frameNumber << ", asking for a repair");
-				++mDesyncCount;
-				mAwaitingRepair = true;
-				mRepairRequestedFrame = frameNumber;
-				ResyncRequestPacket request;
-				request.mFrameNumber = frameNumber;
-				mHostConnection.sendPacket(request, NetConnection::SendFlags::NONE);
-			}
-			mHostStateHashes.erase(it);
-		}
-		while (mOwnStateHashes.size() > 8)
-			mOwnStateHashes.erase(mOwnStateHashes.begin());
+		NetplaySync::StateHashPair pair;
+		if (mStateHashPairer.addLocal(frameNumber, ownHash, pair))
+			compareStateHashes(pair);
 	}
 
 	// Get current input state and send it to the host
@@ -532,9 +546,22 @@ void NetplayClient::onFrameUpdate(ControlsIn& controlsIn, uint32 frameNumber)
 			if (const char* testInput = TestHooks::getEnv("S3AIR_NETPLAY_TEST_INPUT"))
 			{
 				input = (uint16)strtoul(testInput, nullptr, 0);
-				// Developer test: the input switches on and off every two seconds, so that the delay between a change and its effect can be measured
-				if (nullptr != TestHooks::getEnv("S3AIR_NETPLAY_TEST_TOGGLE") && ((frameNumber / 120) % 2) == 0)
+				if (const char* neutralFramesText = TestHooks::getEnv("S3AIR_NETPLAY_TEST_INPUT_NEUTRAL_FRAMES"))
+				{
+					if (!mTestInputStartFrameSet)
+					{
+						mTestInputStartFrame = frameNumber;
+						mTestInputStartFrameSet = true;
+					}
+					const uint32 neutralFrames = (uint32)strtoul(neutralFramesText, nullptr, 0);
+					if (frameNumber - mTestInputStartFrame < neutralFrames)
+						input = 0;
+				}
+				else if (nullptr != TestHooks::getEnv("S3AIR_NETPLAY_TEST_TOGGLE") && ((frameNumber / 120) % 2) == 0)
+				{
+					// Developer test: the input switches on and off every two seconds so the delay between a change and its effect can be measured.
 					input = 0;
+				}
 			}
 		packet.mInputs.push_back(input);
 		{
@@ -558,8 +585,38 @@ void NetplayClient::onFrameUpdate(ControlsIn& controlsIn, uint32 frameNumber)
 				++it;
 
 			controlsIn.injectInputs(it->mInputsByPlayer, MAX_PLAYERS);
+			mNetplayManager.setSessionPlayerMask(it->mPlayerMask);
 		}
 	}
+}
+
+void NetplayClient::compareStateHashes(const NetplaySync::StateHashPair& pair)
+{
+	if (pair.mHostHash == pair.mLocalHash)
+	{
+		mLastSyncOkFrame = pair.mFrameNumber;
+		return;
+	}
+
+	requestStateRepair(pair.mFrameNumber, "game state differs from the host");
+}
+
+void NetplayClient::requestStateRepair(uint32 frameNumber, const char* reason)
+{
+	const uint32 now = std::max<uint32>(SDL_GetTicks(), 1);
+	if (!NetplaySync::shouldSendRepairRequest(mAwaitingRepair, now, mRepairRequestTicks))
+		return;
+	const bool firstRequestForThisRepair = !mAwaitingRepair;
+
+	RMX_LOG_INFO("Netplay client: " << reason << " at frame " << frameNumber << ", asking for a repair");
+	if (firstRequestForThisRepair)
+		++mDesyncCount;
+	mAwaitingRepair = true;
+	mRepairRequestedFrame = frameNumber;
+	mRepairRequestTicks = now;
+	ResyncRequestPacket request;
+	request.mFrameNumber = frameNumber;
+	mHostConnection.sendPacket(request, NetConnection::SendFlags::NONE);
 }
 
 void NetplayClient::sendLobbyReady(bool ready)
@@ -646,6 +703,13 @@ bool NetplayClient::onReceivedPacket(ReceivedPacketEvaluation& evaluation)
 				|| memcmp(mLobbySlotState, packet.mSlotState, sizeof(mLobbySlotState)) != 0;
 			mLobbyKnown = true;
 			mLobbyYourSlot = packet.mYourSlot;
+			if (mLobbyRejoin)
+			{
+				mLobbyRejoin = false;
+				mReconnectRemaining = 0.0f;
+				mNetplayManager.mLastErrorMessage.clear();
+				RMX_LOG_INFO("Netplay client: reconnected to the lobby, back in player slot " << (int)(mLobbyYourSlot + 1));
+			}
 			mLobbyHostStarting = (packet.mHostStarting != 0);
 			memcpy(mLobbySlotState, packet.mSlotState, sizeof(mLobbySlotState));
 			bool detailsChanged = (mLobbyDelaySetting != packet.mDelaySetting || mLobbyEffectiveDelay != packet.mEffectiveDelay);
@@ -773,9 +837,9 @@ bool NetplayClient::onReceivedPacket(ReceivedPacketEvaluation& evaluation)
 			SyncCheckPacket packet;
 			if (!evaluation.readPacket(packet))
 				return false;
-			mHostStateHashes[packet.mFrameNumber] = packet.mHash;
-			while (mHostStateHashes.size() > 16)
-				mHostStateHashes.erase(mHostStateHashes.begin());
+			NetplaySync::StateHashPair pair;
+			if (mStateHashPairer.addHost(packet.mFrameNumber, packet.mHash, pair))
+				compareStateHashes(pair);
 			return true;
 		}
 
@@ -794,28 +858,46 @@ bool NetplayClient::onReceivedPacket(ReceivedPacketEvaluation& evaluation)
 			if (!evaluation.readPacket(packet))
 				return false;
 
+			// Input history from before a state transfer belongs to the old timeline.
+			if (!NetplaySync::canAcceptInputHistory(mReceivingJoinState, mAwaitingRepair))
+				return true;
+
 			if (packet.mFrameNumber < mNextFrameNumber)
 				return true;
 
 			// Refuse nonsense: no players, no frames, or a jump of many minutes into the future would make every real packet look out of date
-			if (packet.mNumPlayers == 0 || packet.mNumFrames == 0 || packet.mInputs.size() != (size_t)packet.mNumPlayers * packet.mNumFrames || packet.mFrameNumber > mNextFrameNumber + 36000)
+			if (packet.mNumPlayers == 0 || packet.mNumFrames == 0 || packet.mInputs.size() != (size_t)packet.mNumPlayers * packet.mNumFrames || packet.mPlayerMasks.size() != packet.mNumFrames || (uint64)packet.mFrameNumber > (uint64)mNextFrameNumber + 36000)
+				return true;
+			if (std::any_of(packet.mPlayerMasks.begin(), packet.mPlayerMasks.end(), [](uint8 mask) { return !NetplayLobby::isValidPlayerMask(mask); }))
 				return true;
 
 			// Evaluate the packet and store its input history for all players
-			const size_t currentFramesGap = packet.mFrameNumber - mNextFrameNumber + 1;
-			const size_t numFramesToCopy = std::min<size_t>(currentFramesGap, packet.mNumFrames);
-			if (numFramesToCopy < currentFramesGap)
+		size_t historyFrameCount = packet.mNumFrames;
+		if (!mFrameGapTestTriggered && nullptr != TestHooks::getEnv("S3AIR_NETPLAY_TEST_FRAME_GAP"))
+		{
+			const uint64 framesNeeded = (uint64)packet.mFrameNumber - mNextFrameNumber + 1;
+			// Developer test: model a packet whose retained history starts one frame
+			// too late, even when the normal path is only one frame behind.
+			mFrameGapTestTriggered = true;
+			historyFrameCount = (size_t)(framesNeeded - 1);
+			RMX_LOG_INFO("Netplay client: (test) injecting a one-frame input-history gap");
+		}
+		const NetplaySync::FrameHistoryDecision history = NetplaySync::evaluateFrameHistory(mNextFrameNumber, packet.mFrameNumber, historyFrameCount);
+			if (history.mStatus == NetplaySync::FrameHistoryStatus::INCOMPLETE)
 			{
-				// Throw away old frames, to not create an actual gap between frames in the queue
-				RMX_ERROR("Warning: Complete game state desync!", );
-				mReceivedFrames.clear();
+				requestStateRepair(mNextFrameNumber, "host input history does not cover the next expected frame");
+				return true;
 			}
+			if (history.mStatus != NetplaySync::FrameHistoryStatus::COMPLETE)
+				return true;
+			const size_t numFramesToCopy = history.mFramesToAppend;
 
 			for (int k = 0; k < (int)numFramesToCopy; ++k)
 			{
 				mReceivedFrames.emplace_back();
 				ReceivedFrame& newFrame = mReceivedFrames.back();
 				const uint16* input = &packet.mInputs[packet.mNumPlayers * (packet.mNumFrames - numFramesToCopy + k)];
+				newFrame.mPlayerMask = packet.mPlayerMasks[packet.mNumFrames - numFramesToCopy + k];
 				for (int playerIndex = 0; playerIndex < std::min<int>(packet.mNumPlayers, MAX_PLAYERS); ++playerIndex)
 				{
 					newFrame.mInputsByPlayer[playerIndex] = *input;
@@ -825,7 +907,8 @@ bool NetplayClient::onReceivedPacket(ReceivedPacketEvaluation& evaluation)
 
 				// Checksum for debugging
 				mInputChecksum = rmx::addToFNV1a_32(mInputChecksum, reinterpret_cast<uint8*>(newFrame.mInputsByPlayer), sizeof(newFrame.mInputsByPlayer));
-				const int frameNumber = packet.mFrameNumber - (int)numFramesToCopy + k + 1;
+				mInputChecksum = rmx::addToFNV1a_32(mInputChecksum, &newFrame.mPlayerMask, sizeof(newFrame.mPlayerMask));
+				const uint32 frameNumber = history.mFirstFrameNumber + (uint32)k;
 				if (frameNumber % 200 == 0)
 				{
 					mRegularInputChecksum = mInputChecksum;
@@ -833,7 +916,7 @@ bool NetplayClient::onReceivedPacket(ReceivedPacketEvaluation& evaluation)
 				}
 			}
 
-			mNextFrameNumber = packet.mFrameNumber + 1;
+			mNextFrameNumber = history.mNextFrameNumber;
 
 			// Only the newest frames are ever needed (the game runs at most a few dozen frames behind the host)
 			while (mReceivedFrames.size() > 600)
@@ -917,16 +1000,23 @@ void NetplayClient::handleJoinReply(const JoinReplyPacket& packet)
 				return;
 			}
 			mHostVerified = true;
+			mLobbyYourSlot = packet.mSlot;
 			RMX_LOG_INFO("Netplay client: the host proved the code, player slot " << (int)(packet.mSlot + 1));
-			sendLobbyReady(mLobbyMyReady);		// The host learns our name right away
-			if (mLobbyRejoin)
+			if (!mResumeSession && !mLobbyRejoin && !mLobbyKnown && !mInitialLobbyDropTestTriggered && nullptr != TestHooks::getEnv("S3AIR_NETPLAY_TEST_INITIAL_LOBBY_DROP"))
 			{
-				mLobbyRejoin = false;
-				mReconnectRemaining = 0.0f;
-				mNetplayManager.mLastErrorMessage.clear();
-				mLobbyYourSlot = packet.mSlot;
-				RMX_LOG_INFO("Netplay client: reconnected to the lobby, back in player slot " << (int)(packet.mSlot + 1));
+				mInitialLobbyDropTestTriggered = true;
+				RMX_LOG_INFO("Netplay client: (test) dropping the first authenticated transport before the lobby state");
+				mHostConnection.disconnect(NetConnection::DisconnectReason::TIMEOUT);
+				return;
 			}
+			if (mResumeSession && !mPreSnapshotDropTestTriggered && nullptr != TestHooks::getEnv("S3AIR_NETPLAY_TEST_RECONNECT_DROP"))
+			{
+				mPreSnapshotDropTestTriggered = true;
+				RMX_LOG_INFO("Netplay client: (test) dropping the reconnected transport before the snapshot");
+				mHostConnection.disconnect(NetConnection::DisconnectReason::TIMEOUT);
+				return;
+			}
+			sendLobbyReady(mLobbyMyReady);		// The host learns our name right away
 			// Test hook: press Ready right away
 			if (nullptr != TestHooks::getEnv("S3AIR_LOBBY_AUTOREADY"))
 				sendLobbyReady(true);
@@ -958,9 +1048,21 @@ void NetplayClient::handleJoinReply(const JoinReplyPacket& packet)
 void NetplayClient::startGame(const StartGamePacket& packet)
 {
 	RMX_LOG_INFO("Netplay client: received start game packet");
+	// The host may have started while the lobby connection was being restored.
+	if (mLobbyRejoin)
+	{
+		mLobbyRejoin = false;
+		mReconnectRemaining = 0.0f;
+		mNetplayManager.mLastErrorMessage.clear();
+	}
 	if (packet.mPlayerIndex == 0 || packet.mPlayerIndex >= MAX_PLAYERS)
 	{
 		fail(NetplayFailure::Reason::BAD_GAME_DATA, "The host assigned an invalid player slot.");
+		return;
+	}
+	if (!NetplayLobby::playerMaskContains(packet.mPlayerMask, packet.mPlayerIndex))
+	{
+		fail(NetplayFailure::Reason::BAD_GAME_DATA, "The host sent an invalid player list.");
 		return;
 	}
 	mPlayerIndex = packet.mPlayerIndex;
@@ -971,7 +1073,7 @@ void NetplayClient::startGame(const StartGamePacket& packet)
 		const std::string hostMods(packet.mActiveModsInfo.begin(), packet.mActiveModsInfo.end());
 		const std::string ownMods = NetplayManager::getActiveModsInfo();
 		// Developer test switches that make this friend look like a different version or mod setup
-		const uint32 ownBuild = EngineMain::getDelegate().getAppMetaData().mBuildVersionNumber + ((nullptr != TestHooks::getEnv("S3AIR_NETPLAY_FAKE_BUILD")) ? 1 : 0);
+		const uint32 ownBuild = NetplayManager::getNetplayBuildVersion();
 		const std::string ownModsChecked = ownMods + ((nullptr != TestHooks::getEnv("S3AIR_NETPLAY_FAKE_MODS")) ? "+fake" : "");
 
 		NetplayFailure::Reason reason = NetplayFailure::Reason::NONE;
@@ -993,6 +1095,7 @@ void NetplayClient::startGame(const StartGamePacket& packet)
 			return;
 		}
 	}
+	mNetplayManager.setSessionPlayerMask(packet.mPlayerMask);
 	// The characters of the players are fixed for this session (the same on every computer; the scripts read them from the shared memory)
 	// (used exactly as the host sent them, or the start is refused: a pick that is replaced on this computer only would make this game run another character than the others)
 	{
@@ -1028,9 +1131,9 @@ void NetplayClient::startGame(const StartGamePacket& packet)
 	if (!isRepair)
 		EngineMain::getDelegate().onStartNetplayGame(false);
 
-	mHostStateHashes.clear();
-	mOwnStateHashes.clear();
+	mStateHashPairer.clear();
 	mAwaitingRepair = false;
+	mRepairRequestTicks = 0;
 
 	if (packet.mTransferMode == 1)
 	{
@@ -1041,6 +1144,7 @@ void NetplayClient::startGame(const StartGamePacket& packet)
 		mJoinReceivedChunkOffsets.clear();
 		mJoinReceivedBytes = 0;
 		mJoinFrameNumber = packet.mFirstFrameNumber;
+		mJoinTransferID = packet.mTransferID;
 		mNextFrameNumber = 0;
 		mReceivedFrames.clear();
 	}
@@ -1048,7 +1152,9 @@ void NetplayClient::startGame(const StartGamePacket& packet)
 
 void NetplayClient::onReceivedJoinStateChunk(const JoinStateChunkPacket& packet)
 {
-	if (!mReceivingJoinState || packet.mFrameNumber != mJoinFrameNumber)
+	if (!mReceivingJoinState || packet.mFrameNumber != mJoinFrameNumber || packet.mTransferID != mJoinTransferID)
+		return;
+	if (!NetplaySync::isValidJoinChunk(packet.mCompressedSize, packet.mOffset, packet.mData.size()))
 		return;
 
 	if (mJoinCompressedState.empty())
@@ -1067,7 +1173,9 @@ void NetplayClient::onReceivedJoinStateChunk(const JoinStateChunkPacket& packet)
 		mJoinScreenHeight = packet.mScreenHeight;
 	}
 
-	if (packet.mCompressedSize != mJoinCompressedState.size() || (size_t)packet.mOffset + packet.mData.size() > mJoinCompressedState.size())
+	if (packet.mCompressedSize != mJoinCompressedState.size() || packet.mUncompressedSize != mJoinUncompressedSize ||
+		packet.mScreenWidth != mJoinScreenWidth || packet.mScreenHeight != mJoinScreenHeight ||
+		!std::equal(std::begin(packet.mLastInputs), std::end(packet.mLastInputs), std::begin(mJoinLastInputs)))
 		return;
 	if (!mJoinReceivedChunkOffsets.insert(packet.mOffset).second)
 		return;		// Duplicate
@@ -1101,6 +1209,13 @@ void NetplayClient::finishJoinTransfer()
 		fail(NetplayFailure::Reason::BAD_GAME_DATA);
 		return;
 	}
+	if (!mJoinHashTestTriggered && nullptr != TestHooks::getEnv("S3AIR_NETPLAY_TEST_SNAPSHOT_HASH"))
+	{
+		mJoinHashTestTriggered = true;
+		simulation.getEmulatorInterface().getRam()[0xb010] ^= 0x40;
+		RMX_LOG_INFO("Netplay client: (test) changed the loaded snapshot before acknowledgement");
+	}
+	const uint32 loadedStateHash = NetplayManager::computeStateHash(mJoinFrameNumber);
 
 	// The game scripts depend on the render resolution, so it must be the same as on the host
 	//  -> When coming from the menus, it would still be the menu resolution
@@ -1131,5 +1246,7 @@ void NetplayClient::finishJoinTransfer()
 
 	JoinStateLoadedPacket loadedPacket;
 	loadedPacket.mFrameNumber = mJoinFrameNumber;
+	loadedPacket.mTransferID = mJoinTransferID;
+	loadedPacket.mStateHash = loadedStateHash;
 	mHostConnection.sendPacket(loadedPacket, NetConnection::SendFlags::NONE);
 }

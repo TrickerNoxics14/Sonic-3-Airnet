@@ -311,9 +311,14 @@ void UpdateCheckMenuEntry::renderEntry(RenderContext& renderContext_)
 		}
 	};
 
-	drawer.printText(global::mOxyfontSmall, Recti(baseX - 100, py, 0, 10), "Your Game Version:", 4, white);
-	drawer.printText(global::mOxyfontSmall, Recti(baseX + 100, py, 0, 10), snapshot.mCurrentVersion.empty() ? std::string("unknown (development build)") : ("v" + snapshot.mCurrentVersion), 6, green);
-	py += 12;
+	printWrapped(snapshot.mCurrentVersion.empty() ? "Development build" : "Your Game Version: v" + snapshot.mCurrentVersion, green, 2);
+	py += 2;
+
+#if defined(PLATFORM_WEB)
+	printWrapped(snapshot.mMessage, white, 3);
+	py += 10;
+	return;
+#endif
 
 	switch (snapshot.mState)
 	{

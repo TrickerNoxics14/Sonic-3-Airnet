@@ -343,6 +343,24 @@ export class Instance {
 		return this.eval(`(() => { for (const p of ['/sonic3air/savedata/online_log.txt']) { try { return FS.readFile(p, { encoding: 'utf8' }); } catch (e) {} } return ''; })()`);
 	}
 
+	/** The game mode in the newest line of the online log, or -1 (0x0c is a level, 0x8c its title card). */
+	async gameMode() {
+		const last = (await this.onlineLog()).split('\n').filter((l) => /^\[(host|friend)\] /.test(l)).at(-1) ?? '';
+		const m = /, mode=([0-9a-f]{2}) /.exec(last);
+		return m ? Number.parseInt(m[1], 16) : -1;
+	}
+
+	/** On Data Select (hosting a session): starts the highlighted save slot and returns whether a level runs. Data Select ignores input while it fades in, so one press
+	 *  is not enough to go by; the wait is longer than the log's 5 seconds, so that a second press never lands in a level that has already started (it would pause it). */
+	async startFromDataSelect(attempts = 4) {
+		for (let attempt = 0; attempt < attempts; ++attempt) {
+			await this.key('Return');
+			await sleep(7000);
+			if ((await this.gameMode() & 0x7f) === 0x0c) return true;
+		}
+		return false;
+	}
+
 	async close() {
 		try { this.ws?.close(); } catch { /* closed */ }
 		if (this.process && !this.process.killed) {

@@ -44,6 +44,7 @@ public:
 		MANUAL_REMOTE,		// Manually disconnected by remote
 		TIMEOUT,			// Automatic disconnect after timeout (because a reliably sent packet was not confirmed for too long)
 		STALE,				// Automatic disconnect after connection was not used for a while
+		REMOTE_STATE_LOST,	// The remote transport no longer knows this connection
 	};
 
 	struct SendFlags

@@ -108,7 +108,8 @@ async function startNormalGame(host, friends) {
 	await sleep(1000);
 	await host.keys(['Up', 'Up', 'Up', 'Return'], 700);   // NORMAL GAME
 	await sleep(3500);
-	await host.key('Return');   // first save slot: a new game
+	// first save slot: a new game (a level must really run: sync measured on a menu says nothing about the game)
+	if (!(await host.startFromDataSelect())) throw new Error(`no level started from Data Select (game mode 0x${(await host.gameMode()).toString(16)})`);
 	const loaded = [];
 	// (the friend loads the host's state twice: when the lobby starts and when the new game starts)
 	for (const friend of friends) loaded.push(await waitFor(() => friend.allLogs.filter((l) => /game state loaded, now at frame/.test(l)).length >= 2, 40000));
@@ -213,6 +214,8 @@ async function sessionB(relay) {
 		check('B2', 'the games stay in sync through the unsteady line for 40 s (no repairs)', hs.ok && fs_.ok, `host: ${hs.why}; friend: ${fs_.why}`);
 		const last = play.hostRows[play.hostRows.length - 1];
 		check('B3', 'the auto input delay reacts to the line (more than the 1 frame minimum) and the games keep a playable speed (friend above 40 fps)', last && last.inputDelay >= 2 && (play.friendRows[0].at(-1)?.fps ?? 0) > 40, `host ping ${last?.ping} ms, input delay ${last?.inputDelay}; friend fps ${play.friendRows[0].at(-1)?.fps}`);
+		// Both consoles and both online logs are kept: a repair says at which frame the two games differed
+		fs.writeFileSync(path.join(logDir, 'web_net_B_console.txt'), `HOST\n${host.allLogs.join('\n')}\n${await host.onlineLog()}\nFRIEND\n${friend.allLogs.join('\n')}\n${await friend.onlineLog()}`);
 		const delays = host.takeLogs().filter((l) => /input delay is now/.test(l));
 		console.log('      ' + delays.slice(-4).join('\n      '));
 	} finally {
@@ -289,6 +292,11 @@ async function withNativeGame(env, logName, body) {
 	const marker = path.join(binDir, 'testhooks.enabled');
 	if (!fs.existsSync(exe)) throw new Error('no Windows build');
 	if (fs.existsSync(savedata)) throw new Error(`${savedata} exists already: refusing to touch it`);
+	// Set up as the release ships it: the co-op mod lies in "bundled_mods" of the folder the game starts in, and the first start installs it and switches it on.
+	// Without this the Windows side runs with no mods, which no player's download does, and a browser without the mod still seems to match it.
+	const bundled = path.join(gameDir, 'bundled_mods');
+	if (fs.existsSync(bundled)) throw new Error(`${bundled} exists already: refusing to touch it`);
+	fs.cpSync(path.join(root, 'DropInCoop'), path.join(bundled, 'DropInCoop'), { recursive: true });
 	fs.mkdirSync(savedata);
 	fs.copyFileSync(defaultRomPath(), path.join(savedata, 'Sonic_Knuckles_wSonic3.bin'));
 	fs.writeFileSync(marker, '');
@@ -310,6 +318,7 @@ async function withNativeGame(env, logName, body) {
 		fs.rmSync(marker, { force: true });
 		fs.rmSync(nativeOnlineLog, { force: true });
 		for (let i = 0; i < 10; ++i) { try { fs.rmSync(savedata, { recursive: true, force: true }); break; } catch { await sleep(500); } }
+		fs.rmSync(bundled, { recursive: true, force: true });
 	}
 }
 
@@ -328,6 +337,7 @@ async function sessionN(relay) {
 				await b.waitLog(/Ready to go/, 90000);
 				const registered = await waitFor(() => relay.relay.core.stats.lobbies === 1, 60000);
 				check('N1a', 'a Windows game hosts: it registers its lobby at the relay over UDP', registered);
+				check('N0', 'the Windows game is set up as the release ships it: its co-op mod installed and switched on at the first start', /Bundled mod switched on for the first time/.test(native.mainLog()));
 				await sleep(4000);
 				await b.toMainMenu();
 				await b.toLobby();
@@ -341,7 +351,7 @@ async function sessionN(relay) {
 				await sleep(2500);
 				await b.key('Return');   // READY
 				const loaded = await b.waitLog(/game state loaded, now at frame/, 90000);
-				check('N1c', 'the Windows host starts the level and the browser loads its game state (x64 to wasm32; same game version, no mods)', loaded);
+				check('N1c', 'the Windows host starts the level and the browser loads its game state (x64 to wasm32; same game version and co-op mod)', loaded);
 				await sleep(2000);
 				const end = Date.now() + 25000;
 				while (Date.now() < end) { await b.hold('Right', 900); await sleep(300); }
@@ -382,8 +392,8 @@ async function sessionN(relay) {
 				await sleep(1000);
 				await b.keys(['Up', 'Up', 'Up', 'Return'], 700);
 				await sleep(3500);
-				await b.key('Return');
-				const started = await b.waitLog(/client loaded the game state/, 90000);
+				const inLevel = await b.startFromDataSelect();   // (a level must really run, not Data Select)
+				const started = inLevel && await b.waitLog(/client loaded the game state/, 90000);
 				check('N2b', 'the browser host starts a new game and the Windows friend loads its game state (wasm32 to x64)', started);
 				const end = Date.now() + 25000;
 				while (Date.now() < end) { await b.hold('Right', 900); await sleep(300); }
@@ -535,8 +545,8 @@ async function sessionW() {
 					await sleep(1000);
 					await b.keys(['Up', 'Up', 'Up', 'Return'], 700);
 					await sleep(3500);
-					await b.key('Return');
-					const started = await b.waitLog(/client loaded the game state/, 90000);
+					const inLevel = await b.startFromDataSelect();   // (a level must really run, not Data Select)
+					const started = inLevel && await b.waitLog(/client loaded the game state/, 90000);
 					check('W2b', 'the browser host starts a new game and the Windows friend loads its game state', !!started);
 					const end = Date.now() + 20000;
 					while (Date.now() < end) { await b.hold('Right', 900); await sleep(300); }
@@ -1263,14 +1273,18 @@ async function sessionL6() {
 	console.log('--- session L6: an old page and a new page meet in a lobby (other version): reload message, no broken game');
 	const R = await startLobbyRelay();
 	const h = await startHarness({ webDir, instances: 2, basePort: 9440 });
-	// "the old page" is this page with another netplay compatibility text ("airnet-1" -> "airnet-0", same length): the lobby server marks its lobbies and lists as another version, and the start of a game is refused
+	// "the old page" is this page with another netplay compatibility text (its last digit changed to 0, same length): the lobby server marks its lobbies and lists as
+	// another version, and the start of a game is refused. The text is read from the source, so that a new compatibility text does not quietly leave the page unchanged.
+	const identityHeader = path.join(root, 'sonic3air_online_stable_source', 'Oxygen', 'oxygenengine', 'source', 'oxygen', 'network', 'netplay', 'NetplayModFingerprint.h');
+	const identity = /NETPLAY_COMPATIBILITY_ID = "([^"]*[1-9])"/.exec(fs.readFileSync(identityHeader, 'utf8'))?.[1];
+	if (!identity) throw new Error('cannot read the netplay compatibility text from NetplayModFingerprint.h');
 	let patched = 0;
 	const old = await startWebServer(webDir, defaultRomPath(), 0, (name, data) => {
 		if (!name.endsWith('.wasm')) return null;
 		const copy = Buffer.from(data);
-		const at = copy.indexOf('airnet-1');
+		const at = copy.indexOf(identity);
 		if (at < 0) return null;
-		copy.write('airnet-0', at, 'latin1'); ++patched;
+		copy.write(identity.slice(0, -1) + '0', at, 'latin1'); ++patched;
 		return copy;
 	});
 	try {

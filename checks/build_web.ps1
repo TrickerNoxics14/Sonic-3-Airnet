@@ -3,15 +3,19 @@
 
   -EmsdkDir   folder of the official Emscripten SDK (https://github.com/emscripten-core/emsdk), already installed and activated
   -OutDir     result folder (default: web_build in the workspace root, untracked, contains NO ROM)
+  -WorkDir    scratch folder for the build (default: web_work in the workspace root)
   -PackExe    a Windows build of this fork (Sonic3AIR.exe). Its "-pack" option creates the data packages, and one short start
               creates the compiled script file. Default: the Release_x64 build inside the source tree.
   -Jobs       parallel compile jobs (default 4; more can run out of memory in clang)
+  -Version    AirNet release version shown in the game. Defaults to the nearest release tag.
 #>
 param(
 	[Parameter(Mandatory = $true)][string]$EmsdkDir,
 	[string]$OutDir,
+	[string]$WorkDir,
 	[string]$PackExe,
-	[int]$Jobs = 4
+	[int]$Jobs = 4,
+	[string]$Version
 )
 $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $false
@@ -20,7 +24,14 @@ $oxy  = Join-Path $root "sonic3air_online_stable_source\Oxygen"
 $cmakeSrc = Join-Path $oxy "sonic3air\build\_emscripten"
 if (-not $OutDir) { $OutDir = Join-Path $root "web_build" }
 if (-not $PackExe) { $PackExe = Join-Path $oxy "sonic3air\bin\Release_x64\Sonic3AIR.exe" }
-$work = Join-Path $root "web_work"
+if (-not $WorkDir) { $WorkDir = Join-Path $root "web_work" }
+$work = [IO.Path]::GetFullPath($WorkDir)
+$OutDir = [IO.Path]::GetFullPath($OutDir)
+if (-not $Version) {
+	$Version = (& git -C $root describe --tags --abbrev=0 --match 'v[0-9]*')
+}
+if ($Version -notmatch '^v?(\d+\.\d+\.\d+)$') { throw 'Pass -Version with an AirNet release number such as 1.3.5.' }
+$Version = $Matches[1]
 if (-not (Test-Path (Join-Path $EmsdkDir "emsdk_env.ps1"))) { throw "Not an emsdk folder: $EmsdkDir" }
 if (-not (Test-Path $PackExe)) { throw "Windows build for packing not found: $PackExe (build the Windows game first, or pass -PackExe)" }
 
@@ -37,7 +48,7 @@ $sw = [Diagnostics.Stopwatch]::StartNew()
 
 # 1. compile and link (wasm + js)
 Push-Location (Join-Path $work "cmake")
-emcmake cmake -G Ninja -DCMAKE_BUILD_TYPE=Release "-DWEB_OUTPUT_DIR=$OutDir" "-DWEB_SOURCE_PREFIX_MAP=$($root.Replace('\','/'))" $cmakeSrc
+emcmake cmake -G Ninja -DCMAKE_BUILD_TYPE=Release "-DAIRNET_WEB_VERSION=$Version" "-DWEB_OUTPUT_DIR=$OutDir" "-DWEB_SOURCE_PREFIX_MAP=$($root.Replace('\','/'))" $cmakeSrc
 if ($LASTEXITCODE -ne 0) { throw "cmake configure failed" }
 # The Windows clang / wasm-opt binaries of the SDK sometimes crash at random (out of memory / access violation) on this kind of machine: re-running ninja continues where it stopped
 $ok = $false
@@ -65,12 +76,16 @@ while (-not (Test-Path "saves\scripts.bin") -and $t -lt 90) { Start-Sleep 1; $t+
 Start-Sleep 2
 Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
 if (-not (Test-Path "saves\scripts.bin")) { throw "compiled scripts were not written" }
+# The co-op mod that comes with the game, as in the Windows release (make_package.ps1): the engine installs it into the mods folder and switches it on at the first start.
+# Without it the browser game has no co-op features, and a Windows game as released refuses a browser player for having different mods.
+# (Copied only now, after the compiled scripts were written: those stay the game's own, and the mod is compiled on top of them at each start.)
+robocopy (Join-Path $root "DropInCoop") (Join-Path $air "bundled_mods\DropInCoop") /E /NFL /NDL /NJH /NJS /NP | Out-Null
 # (the remastered music is not in this package: it comes in parts, see step 4)
 $packager = Join-Path $EmsdkDir "upstream\emscripten\tools\file_packager.py"
 & $env:EMSDK_PYTHON $packager (Join-Path $OutDir "sonic3air.data") "--js-output=$(Join-Path $OutDir 'loader.js')" --preload `
 	config.json@/sonic3air/config.json audiodata.bin@/sonic3air/data/audiodata.bin enginedata.bin@/sonic3air/data/enginedata.bin `
 	gamedata.bin@/sonic3air/data/gamedata.bin data/metadata.json@/sonic3air/data/metadata.json data/font@/sonic3air/data/font `
-	saves/scripts.bin@/sonic3air/data/scripts.bin --use-preload-cache
+	saves/scripts.bin@/sonic3air/data/scripts.bin bundled_mods@/sonic3air/bundled_mods --use-preload-cache
 if ($LASTEXITCODE -ne 0) { throw "file_packager failed" }
 # the packager writes the absolute build path into loader.js (only used as a cache key): make it relative so no folder or user name is published
 $loader = Join-Path $OutDir "loader.js"

@@ -1,12 +1,11 @@
 //# script-feature-level(2)
 
 include common
-include split
+include friendview
 include planes2
 include render2
 include objects2
 include rings2
-include water2
 include hud2
 include hurt2
 include coop2
@@ -15,7 +14,6 @@ include teamwork
 include party
 include charpick
 include party_platforms
-include screensize
 
 // Drop-In Co-op, milestone 2: single-screen drop-in / drop-out for the second player (Tails).
 //  - Controller 2 pressing Start during normal gameplay "joins": Tails becomes human-controlled.
@@ -95,18 +93,6 @@ function void DropIn.drawHints()
 		{
 			Renderer.drawText(DropIn.FONT, px, getScreenHeight() - 24, "P2: HOLD BACK TO LEAVE", 0xffffffff, 5, 0, 0xe100, false)
 		}
-		if (option.dropin.split != 0 && !dropin.split_active)
-		{
-			if (!DropIn.isZoneSupported())
-			{
-				if (dropin.hint_timer > 0)
-					Renderer.drawText(DropIn.FONT, px, getScreenHeight() - 36, "Split screen is not available in this zone yet", 0xffd060ff, 5, 0, 0xe100, false)
-			}
-			else if (global.zone_act == 0x0000 && camera.update_routine < 0x04)
-			{
-				Renderer.drawText(DropIn.FONT, px, getScreenHeight() - 36, "Split screen starts when P1 moves on", 0xffd060ff, 5, 0, 0xe100, false)
-			}
-		}
 	}
 	else if (option.dropin.require_join != 0 && level.framecounter < 300)
 	{
@@ -131,7 +117,7 @@ function void Character.TailsAI.Update()
 
 		// Angel Island 1: Tails normally only shows up once the camera got past the burnt start of the level.
 		// A second player does not have to wait for that: Tails joins as soon as that player asks for it.
-		bool wantsToPlay = ((control.pad2.pressed & CONTROL_START) != 0 || (DropIn.net() && control.pad2.state != 0))
+		bool wantsToPlay = ((control.pad2.pressed & CONTROL_START) != 0 || (DropIn.net() && (control.pad2.state != 0 || DropIn.netSlotActive(1))))
 		bool aizStart = (global.zone_act == 0x0000 && camera.update_routine < 0x04 && tails.ai_routine == 0x0a && isMainCharacter(CHARACTER_SONIC) && !dropin.joined)
 		// During the intro of the level, the game takes control away from Sonic and the level has not started yet: player 2 can join then anyway
 		bool playerFree = (u8[DropIn.P1 + 0x05] < base_state.DIED)
@@ -195,7 +181,7 @@ function void Character.TailsAI.Update()
 			// Joining
 			if (!dropin.joined)
 			{
-				if (((control.pad2.pressed & CONTROL_START) != 0 || (DropIn.net() && control.pad2.state != 0) || (option.dropin.debug_autojoin == 1 || option.dropin.debug_autojoin == 2)) && DropIn.canJoinNow())
+				if (((control.pad2.pressed & CONTROL_START) != 0 || (DropIn.net() && (control.pad2.state != 0 || DropIn.netSlotActive(1))) || (option.dropin.debug_autojoin == 1 || option.dropin.debug_autojoin == 2)) && DropIn.canJoinNow())
 					DropIn.join()
 
 				// Until player 2 has joined, the CPU is in full control (ignore controller 2 completely)
@@ -208,8 +194,8 @@ function void Character.TailsAI.Update()
 				// Keep the CPU AI from taking over; a human is playing
 				tails.control_counter = 600
 
-				// In split screen, Tails is on screen in his own view even when he is outside of player 1's view
-				if (dropin.split_active || DropIn.net())
+				// Online, Tails can be on screen in its own view even when it is outside of player 1's view
+				if (DropIn.net())
 					tails.respawn_counter = 0
 
 				// Respawn / fly-in: the original code would wait for a button; Start counts as one

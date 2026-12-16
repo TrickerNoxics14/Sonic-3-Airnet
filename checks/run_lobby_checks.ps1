@@ -91,7 +91,7 @@ function Start-GameProcess([hashtable]$variables)
 	$variables['S3AIR_SHOT_DIR'] = $shotDir
 	foreach ($key in $variables.Keys) { [Environment]::SetEnvironmentVariable($key, [string]$variables[$key], "Process") }
 	try { $process = Start-Process -FilePath $exe -WorkingDirectory $game -PassThru }
-	finally { foreach ($key in $variables.Keys) { [Environment]::SetEnvironmentVariable($key, $null, "Process") } }
+	finally { foreach ($key in $variables.Keys) { Remove-Item -LiteralPath "Env:$key" -ErrorAction SilentlyContinue } }
 	[void]$started.Add($process)
 	$script:shotDirs[$process.Id] = $shotDir
 	return $process

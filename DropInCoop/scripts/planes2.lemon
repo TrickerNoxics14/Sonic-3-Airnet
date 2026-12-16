@@ -1,11 +1,9 @@
 //# script-feature-level(2)
 
-// Drop-In Co-op: plane content for the split screen.
+// Drop-In Co-op: plane content of the friend's view (see "friendview.lemon").
 //
-// The renderer has only one name table per plane (64x32 patterns = 512x256 pixels), which is not enough for two independent views.
-// So while the split screen is active, both planes A (foreground) and B (background) get rebuilt each frame from the level data:
-//  - Plane rows 0-15 (band 0) show the area of the upper view (player 1)
-//  - Plane rows 16-31 (band 1) show the area of the lower view (player 2)
+// The renderer has only one name table per plane (64x32 patterns = 512x256 pixels), and the game fills it for player 1's camera. So while the friend
+// has its own view, both planes A (foreground) and B (background) get rebuilt each frame on the friend's computer from the level data around player 2.
 // Each tile row is filled for exactly the horizontal range that the view's line scroll offsets need.
 //
 // For player 2's view, the zone's own scrolling code (parallax, water ripples) gets run a second time with player 2's camera.
@@ -15,17 +13,6 @@ global u16 dropin.view2.fg_y		// Foreground and background camera y-positions of
 global u16 dropin.view2.bg_y
 global bool dropin.view2.state_valid		// Is "dropin.view2.indoors" set up? (cleared whenever the lower view gets reset)
 global bool dropin.view2.indoors			// ICZ 2: is the lower view in the indoor area, with the indoor background?
-global u16 dropin.palette2.count				// Number of palette entries in which the lower view differs from the main palette (see "water2.lemon")
-global u16 dropin.view3.fg_y
-global u16 dropin.view3.bg_y
-global bool dropin.view3.state_valid
-global bool dropin.view3.indoors
-global u16 dropin.view4.fg_y
-global u16 dropin.view4.bg_y
-global bool dropin.view4.state_valid
-global bool dropin.view4.indoors
-global u8 dropin.prepare_view_index
-
 
 // Scroll profiles: the parts of the game whose scrolling code can be run a second time for the lower view
 constant u8 DropIn.PROFILE_AIZ1 = 1
@@ -60,24 +47,22 @@ constant u8 DropIn.PROFILE_ICZ1_INDOORS = 27
 constant u32 DropIn.SCRATCH_STATE_A = 0x8f0000		// 0x200 bytes
 constant u32 DropIn.SCRATCH_STATE_B = 0x8f0200		// 0x400 bytes
 constant u32 DropIn.SCRATCH_SCROLL2 = 0x8f1000		// Line scroll offsets of the lower view (one u32 per line, up to 0x400 bytes)
-constant u32 DropIn.SCRATCH_GUARD = 0x8f3000		// Backup of the game's data behind the 224 line scroll table (0x280 bytes), see "UpdateLevelDisplay"
 constant u32 DropIn.SCRATCH_PAL = 0x8f0a00			// Backup of the palette (0x100 bytes)
-constant u32 DropIn.SCRATCH_PAL2 = 0x8f0b00		// Palette entries for the lower view: count (u16), then pairs of index (u16) and packed color (u16)
 
 
-// Does the split screen exist at all in this zone (even if parts of it, like cutscenes and bosses, are single screen)?
+// Can the friend have its own view in this zone at all (even if parts of it, like cutscenes and bosses, use one camera)?
 function bool DropIn.isZoneSupported()
 {
 	return global.zone <= 0x08 || global.zone == 0x09 || global.zone == 0x0a || global.zone == 0x0b || global.zone == 0x16
 }
 
-// Which scroll profile applies right now? 0 means: not supported, use a single screen
+// Which scroll profile applies right now? 0 means: not supported, one camera for everybody
 function u8 DropIn.getScrollProfile()
 {
 	if (gfx.plane_update_routine != 0)
 		return 0
 
-	// Boss fights are one shared screen (the screen is not split while the boss is on)
+	// Boss fights have one camera for everybody
 	if (DropIn.bossViewActive())
 		return 0
 
@@ -299,16 +284,15 @@ function s32 DropIn.getBackgroundReferenceX(u16 worldY)
 //  - "vramBase" is the plane's name table (0xc000 for plane A, 0xe000 for plane B)
 //  - "layoutBase" is the start of the chunk line table (0xffff8008 for foreground, 0xffff800a for background)
 //  - "worldTop" is the world y-position shown in the view's first line
-//  - "band" is the plane band to write to (0 or 1), or 0xff to use the regular world-based rows (single screen)
+//  - "worldRows": use the game's own layout (rows by world position), to give the planes back to the game
 //  - Line scroll offsets for each line of the view are read from the scroll offset table at 0xffffe000
-function void DropIn.fillPlaneView(u16 vramBase, u32 layoutBase, u16 worldTop, u16 numLines, u8 band, bool foreground)
+function void DropIn.fillPlaneView(u16 vramBase, u32 layoutBase, u16 worldTop, u16 numLines, bool worldRows, bool foreground)
 {
 	// Online, the host's planes stay as the game made them (this only writes to the planes, nothing else)
 	if (DropIn.role() == 1)
 		return
 
-	bool fourViews = DropIn.partyCount() > 2 && DropIn.fourViewRequested() && band != 0xff
-	s32 width = fourViews ? getScreenWidth() / 2 : getScreenWidth()
+	s32 width = getScreenWidth()
 	s32 numTileRows = (numLines + 15) / 16 + 1
 
 	for (s32 ty = 0; ty < numTileRows; ++ty)
@@ -343,7 +327,7 @@ function void DropIn.fillPlaneView(u16 vramBase, u32 layoutBase, u16 worldTop, u
 		u16 chunkLine = u16[layoutBase + chunkLineOffset]
 		u32 tileRowInChunk = worldY & 0x70
 
-		u32 planeRow = (band == 0xff) ? ((u32(worldY) >> 4) & 0x0f) : (fourViews ? ((u32(band) >> 1) * 8 + u32(ty)) : (u32(band) * DropIn.bandRows() + u32(ty)))
+		u32 planeRow = worldRows ? ((u32(worldY) >> 4) & 0x0f) : u32(ty)
 		u16 lineBase = vramBase + u16(planeRow * 2 * 0x80)
 
 		// Each plane column shows the tile from the 32 tiles wide window starting at the reference position
@@ -365,7 +349,7 @@ function void DropIn.fillPlaneView(u16 vramBase, u32 layoutBase, u16 worldTop, u
 			u32 my = (tile & 0x0800) ? 4 : 0
 			u16 xorMask = (tile & 0x0c00) << 1
 
-			u32 column = fourViews ? ((u32(band & 1) * 0x10) + (u32(tx) & 0x0f)) : (u32(tx) & 0x1f)
+			u32 column = u32(tx) & 0x1f
 			u16 lineBase0 = lineBase + u16(column * 4)
 			u16 lineBase1 = lineBase0 + 0x80
 			setVRAM(lineBase0 + 0, u16[patternBase     + mx + my] ^ xorMask)
@@ -572,8 +556,6 @@ function bool DropIn.profileUsesScreenShake(u8 profile)
 //  -> Called before the regular level display update, which then overwrites all of the changed data again for player 1
 function void DropIn.prepareView2()
 {
-	u8 viewIndex = dropin.prepare_view_index == 0 ? 1 : dropin.prepare_view_index
-	dropin.palette2.count = 0
 	u8 profile = DropIn.getScrollProfile()
 	if (profile == 0)
 		return
@@ -597,7 +579,6 @@ function void DropIn.prepareView2()
 	copyMemory(DropIn.SCRATCH_STATE_A, 0xffffee00, 0x200)		// Camera and level variables
 	copyMemory(DropIn.SCRATCH_STATE_B, 0xffffa800, 0x400)		// Scroll buffers of the zone
 	copyMemory(DropIn.SCRATCH_PAL, 0xfffffc00, 0x100)							// Palette (the zones change entries of it when switching areas)
-	bool player1Indoors = (u16[0xffffeee8] != 0)
 
 	u16 cameraX = camera.position.x.u16.player2
 	u16 cameraY = camera.position.y.u16.player2
@@ -618,7 +599,6 @@ function void DropIn.prepareView2()
 	u16[DropIn.P1 + 0x14] = u16[DropIn.P2 + 0x14]
 
 	DropIn.applyView2State(profile)
-	DropIn.computeViewPalette2(profile, player1Indoors)
 
 	DropIn.runScrolling2(profile)
 
@@ -628,28 +608,12 @@ function void DropIn.prepareView2()
 	dropin.view2.fg_y = camera.foreground.y.u16
 	dropin.view2.bg_y = camera.background.y.u16
 
-	// Line scroll offsets of the lower view; they get applied in "DropIn.setupSplitScreen"
-	u16 split = DropIn.lowerTop()
-	bool fourViews = DropIn.partyCount() > 2 && DropIn.fourViewRequested()
-	u16 viewHeight = fourViews ? getScreenHeight() / 2 : getScreenHeight() - split
-	u8 band2 = fourViews ? viewIndex : (split == 0 ? 0 : 1)			// Online, the lower view is the only one and uses the first band
-	copyMemory(DropIn.SCRATCH_SCROLL2, 0xffffe000, viewHeight * 4)
+	// Line scroll offsets of the view; they get applied in "DropIn.setupFriendView"
+	copyMemory(DropIn.SCRATCH_SCROLL2, 0xffffe000, getScreenHeight() * 4)
 
-	// Plane content of the lower view
-	DropIn.fillPlaneView(0xc000, 0xffff8008, dropin.view2.fg_y, viewHeight, band2, true)
-	DropIn.fillPlaneView(DropIn.planeBaseB(), 0xffff800a, dropin.view2.bg_y, viewHeight, band2, false)
-	if (viewIndex == 2)
-	{
-		dropin.view3.fg_y = dropin.view2.fg_y
-		dropin.view3.bg_y = dropin.view2.bg_y
-		copyMemory(DropIn.PARTY_SCROLL3, DropIn.SCRATCH_SCROLL2, viewHeight * 4)
-	}
-	else if (viewIndex == 3)
-	{
-		dropin.view4.fg_y = dropin.view2.fg_y
-		dropin.view4.bg_y = dropin.view2.bg_y
-		copyMemory(DropIn.PARTY_SCROLL4, DropIn.SCRATCH_SCROLL2, viewHeight * 4)
-	}
+	// Plane content of the view
+	DropIn.fillPlaneView(0xc000, 0xffff8008, dropin.view2.fg_y, getScreenHeight(), false, true)
+	DropIn.fillPlaneView(0xe000, 0xffff800a, dropin.view2.bg_y, getScreenHeight(), false, false)
 
 	// Restore
 	copyMemory(0xffffee00, DropIn.SCRATCH_STATE_A, 0x200)
@@ -673,81 +637,17 @@ function void DropIn.prepareView2()
 }
 
 
-// Reuses the game's safe player-2 scrolling sandbox for party players 3 and 4.
-// Only transient player/camera coordinates are substituted; every value is
-// restored before returning to gameplay.
-function void DropIn.preparePartyExtraView(u8 viewIndex)
-{
-	if (viewIndex < 2 || viewIndex > 3)
-		return
-	u32 player = DropIn.partyViewPlayer(viewIndex)
-	if (player == 0)
-		return
-	u16 oldP2X = u16[DropIn.P2 + 0x10]
-	u16 oldP2Y = u16[DropIn.P2 + 0x14]
-	u32 oldCameraX = camera.position.x.player2
-	u32 oldCameraY = camera.position.y.player2
-	u8 oldPrepareIndex = dropin.prepare_view_index
-	bool oldView2Valid = dropin.view2.state_valid
-	bool oldView2Indoors = dropin.view2.indoors
-
-	if (viewIndex == 2)
-	{
-		dropin.view2.state_valid = dropin.view3.state_valid
-		dropin.view2.indoors = dropin.view3.indoors
-	}
-	else
-	{
-		dropin.view2.state_valid = dropin.view4.state_valid
-		dropin.view2.indoors = dropin.view4.indoors
-	}
-	u16[DropIn.P2 + 0x10] = u16[player + 0x10]
-	u16[DropIn.P2 + 0x14] = u16[player + 0x14]
-	camera.position.x.player2 = u32(DropIn.partyViewCameraX(viewIndex)) << 16
-	camera.position.y.player2 = u32(DropIn.partyViewCameraY(viewIndex)) << 16
-	dropin.prepare_view_index = viewIndex
-	DropIn.prepareView2()
-	if (viewIndex == 2)
-	{
-		dropin.view3.state_valid = dropin.view2.state_valid
-		dropin.view3.indoors = dropin.view2.indoors
-		copyMemory(DropIn.PARTY_SCROLL3, DropIn.SCRATCH_SCROLL2, (getScreenHeight() / 2) * 4)
-	}
-	else
-	{
-		dropin.view4.state_valid = dropin.view2.state_valid
-		dropin.view4.indoors = dropin.view2.indoors
-		copyMemory(DropIn.PARTY_SCROLL4, DropIn.SCRATCH_SCROLL2, (getScreenHeight() / 2) * 4)
-	}
-	dropin.prepare_view_index = oldPrepareIndex
-	dropin.view2.state_valid = oldView2Valid
-	dropin.view2.indoors = oldView2Indoors
-	u16[DropIn.P2 + 0x10] = oldP2X
-	u16[DropIn.P2 + 0x14] = oldP2Y
-	camera.position.x.player2 = oldCameraX
-	camera.position.y.player2 = oldCameraY
-}
-
-
-// Sets up the upper view from the regular level display update (player 1)
-function void DropIn.prepareView1()
-{
-	DropIn.fillPlaneView(0xc000, 0xffff8008, camera.foreground.y.u16, DropIn.localViewHeight(), 0, true)
-	DropIn.fillPlaneView(DropIn.planeBaseB(), 0xffff800a, camera.background.y.u16, DropIn.localViewHeight(), 0, false)
-}
-
-
-// Rebuilds both planes the way the game expects them for a single view (when the split screen ends)
+// Rebuilds both planes the way the game expects them (when the friend's view ends)
 function void DropIn.restoreSingleViewPlanes()
 {
-	DropIn.fillPlaneView(0xc000, 0xffff8008, camera.foreground.y.u16, getScreenHeight(), 0xff, true)
-	DropIn.fillPlaneView(0xe000, 0xffff800a, camera.background.y.u16, getScreenHeight(), 0xff, false)
+	DropIn.fillPlaneView(0xc000, 0xffff8008, camera.foreground.y.u16, getScreenHeight(), true, true)
+	DropIn.fillPlaneView(0xe000, 0xffff800a, camera.background.y.u16, getScreenHeight(), true, false)
 }
 
 
 // The game writes changed rows and columns of the planes during V-Int (see "UpdatePlanePatterns").
-// In split screen, both plane name tables are rebuilt each frame instead, so these writes must be skipped:
-// they target the world-based layout of a single view and would show up as flashing stripes in both views.
+// While the friend has its own view, both plane name tables are rebuilt each frame instead, so these writes must be skipped:
+// they target the world-based layout and would show up as flashing stripes.
 function void writePlanePatterns(u32 sourceAddress)
 {
 	A0 = sourceAddress
@@ -766,7 +666,7 @@ function void writePlanePatterns(u32 sourceAddress)
 		// Keep the original transfer semantics. A byte-count estimate is not a valid
 		// bound for column transfers (their stride is 0x80); discarding the buffer
 		// hid errors and lost unrelated pending writes. The engine validates copies.
-		bool isPlaneTable = dropin.split_active && DropIn.role() != 1 && ((D0.u16 >= 0xc000 && D0.u16 < 0xd000) || (D0.u16 >= 0xe000 && D0.u16 < 0xf000))
+		bool isPlaneTable = dropin.friend_view && DropIn.role() != 1 && ((D0.u16 >= 0xc000 && D0.u16 < 0xd000) || (D0.u16 >= 0xe000 && D0.u16 < 0xf000))
 		if (isPlaneTable)
 		{
 			// Skip the data
@@ -795,11 +695,11 @@ function void writePlanePatterns(u32 sourceAddress)
 // AIZ 1 foreground line scrolling, with the underwater ripple below the water surface.
 // The original code does not handle the water surface being above the top of the screen (the regular camera never gets there in AIZ 1):
 // it would write tens of thousands of lines into the scroll table and overwrite other game data.
-// In split screen, the cameras can get lower, so treat that case as "everything below the first line is under water".
+// Player 2's camera can get lower, so treat that case as "everything below the first line is under water".
 //# address-hook(0x23b0d4)
 function void UpdateForegroundScrolling.AIZ1()
 {
-	if (!dropin.split_active || s16(water.height.current - camera.foreground.y.u16) >= 1)
+	if (!dropin.friend_view || s16(water.height.current - camera.foreground.y.u16) >= 1)
 	{
 		base.UpdateForegroundScrolling.AIZ1()
 		return
@@ -912,38 +812,6 @@ function void DropIn.applyView2State(u8 profile)
 }
 
 
-// When the two views are in different areas of a zone that has area-dependent colors, the lower view gets the colors of its own area:
-// the game's own function for that area runs in the sandbox, and the palette entries that it changes get collected
-// (they are then applied to the lower half of the screen with the water palette, see "water2.lemon")
-function void DropIn.computeViewPalette2(u8 profile, bool player1Indoors)
-{
-	dropin.palette2.count = 0
-	if (profile != DropIn.PROFILE_ICZ2 || dropin.view2.indoors == player1Indoors)
-		return
-
-	if (dropin.view2.indoors)
-		fn23e1da()
-	else if (camera.position.x.u16 < 0x0720)
-		fn23e20e()
-	else
-		fn23e1aa()
-
-	u16 count = 0
-	for (u8 i = 0; i < 0x40 && count < 0x20; ++i)
-	{
-		u16 color = u16[0xfffffc00 + i * 2]
-		if (color != u16[DropIn.SCRATCH_PAL + i * 2])
-		{
-			u16[DropIn.SCRATCH_PAL2 + 2 + count * 4] = i
-			u16[DropIn.SCRATCH_PAL2 + 4 + count * 4] = color
-			++count
-		}
-	}
-	u16[DropIn.SCRATCH_PAL2] = count
-	dropin.palette2.count = count
-}
-
-
 // Some zones add up the camera movement into a running total, which their background position is based on (see "fn04f368"),
 // and which gets updated from the difference to the "last" camera value (stored next to it).
 // For the lower view, the total moves along with player 2's camera right away, and the "last" value is set so that the zone's own code adds nothing more
@@ -955,15 +823,3 @@ function void DropIn.syncAccumulator(u32 lastAddress, u32 totalAddress, u16 valu
 }
 
 
-// Fills the line scroll offsets from the zone's table of line bands (the tables describe the original 224 lines).
-// While the split screen enlarged the screen, the game's own code must not ask for more lines than the tables hold, or it reads past their end.
-// Each view only needs the first lines of the result.
-//# address-hook(0x04f0ce)
-function void fn04f0ce()
-{
-	A1 = 0xffffe000		// Location of linewise scroll offsets
-	D0.u16 = camera.background.y.u16
-	D1.u16 = DropIn.baseScreenH() - 1
-	D3.u16 = camera.foreground.x.u16
-	fn04f0de()
-}
