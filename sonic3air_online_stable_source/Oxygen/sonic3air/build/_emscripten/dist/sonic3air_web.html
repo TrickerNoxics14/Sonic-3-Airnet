@@ -208,7 +208,7 @@ function onPageLoaded(){
 	//Load the loader after the rest of the stuff, because otherwise we get a console error?
 	var loader=document.createElement('script');
 	loader.setAttribute('async', '');
-	loader.setAttribute('src', 'loader.js');
+	loader.setAttribute('src', 'loader.js?build=__AIRNET_ASSET_KEY__');
 	document.body.appendChild(loader);
 	Module['calledRun'] = true; //We got here from pre-run, so loader needs to know that.
 	
@@ -659,6 +659,9 @@ var statusElement = document.getElementById("status"),
     progressElement = document.getElementById("progress"),
     spinnerElement = document.getElementById("spinner");
 var Module = {
+    locateFile: function(name, prefix) {
+        return prefix + name + '?build=__AIRNET_ASSET_KEY__';
+    },
     preRun: function(){
 		onPageLoaded();
     },
@@ -711,6 +714,6 @@ Module.setStatus("Downloading..."), window.onerror = function(e) {
 }
 </script>
 <script src="relay_config.js"></script>
-<script async src=sonic3air_web.js></script>
+<script async src="sonic3air_web.js?build=__AIRNET_ASSET_KEY__"></script>
 </body>
 </html>

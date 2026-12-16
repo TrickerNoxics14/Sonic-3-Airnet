@@ -95,6 +95,15 @@ Pop-Location
 
 # 3. the page
 Copy-Item (Join-Path $cmakeSrc "dist\*") $OutDir -Force
+# Give the executable and data a new URL whenever any of them changes.
+$assetHashes = foreach ($name in @('sonic3air_web.js', 'sonic3air_web.wasm', 'loader.js', 'sonic3air.data')) {
+	(Get-FileHash -LiteralPath (Join-Path $OutDir $name) -Algorithm SHA256).Hash
+}
+$assetKey = ($assetHashes | ForEach-Object { $_.Substring(0, 12).ToLowerInvariant() }) -join '-'
+foreach ($name in @('index.html', 'sonic3air_web.html')) {
+	$pagePath = Join-Path $OutDir $name
+	[IO.File]::WriteAllText($pagePath, [IO.File]::ReadAllText($pagePath).Replace('__AIRNET_ASSET_KEY__', $assetKey))
+}
 Remove-Item -Recurse -Force $work
 
 # 4. the remastered music (audioremaster.bin, 126 MB): the page downloads it once before the first start and keeps it in the browser. GitHub refuses files over

@@ -118,8 +118,9 @@ public lobbies through the same server. A browser player can join your lobby
 and you can join theirs: Quick Join, the lobby list and 6-digit codes all work
 across both.
 
-  - Turn mods off on Windows: the browser version has none, and only games
-    with the same version and mods can play together.
+  - Keep the built-in Drop-In Co-op mod switched on, with its normal settings
+    (the browser version has it too), and switch other mods off. Only games
+    with the same version, mods and mod settings can play together.
   - Games between Windows and browser players always run through the relay
     server, which adds a little delay compared with a direct connection.
   - The browser keeps its ROM and saves in that browser only; nothing is

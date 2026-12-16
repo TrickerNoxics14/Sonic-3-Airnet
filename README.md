@@ -32,7 +32,11 @@ You need your own copy of the **Sonic 3 & Knuckles** ROM (`Sonic_Knuckles_wSonic
 2. Put your ROM in `%APPDATA%\Sonic3AIR\` (press Win+R, type `%APPDATA%\Sonic3AIR`, press Enter).
 3. Run `Sonic3AIR.exe` and choose **Online** in the main menu. The remastered music is included.
 
-Everybody in one lobby needs the same game version. To play with browser players, turn mods off on Windows.
+Everybody in one lobby needs a compatible game build and the same active mods, including matching mod files and settings. The version shown in Options is the AirNet release number; it does not show whether the active mods match. The browser version comes with the Drop-In Co-op mod switched on, so to play with browser players keep that mod on in the Windows game, with its normal settings (as after installing), and switch other mods off.
+
+### A lobby shows `OTHER`
+
+`OTHER` means the lobby's compatibility check does not match yours. It checks the gameplay build and active mods, their files, and their settings—not just the AirNet release number shown in Options. Two players can show the same release number and still be incompatible if one has a local co-op mod, extra-character framework, or different mod settings active. For browser play, keep the built-in Drop-In Co-op mod on with its normal settings and disable other mods on Windows; for Windows-to-Windows play, use the same mod versions and settings on both computers. Then refresh the lobby list and rejoin.
 
 ## How online play works
 
