@@ -1,0 +1,6 @@
+//# script-feature-level(2)
+
+// Test fixture only (never packaged). The "Extra Slot Modern ..." character mods read "global.xtrachar", which their framework declares. This declares it, so that
+// the character mods themselves can be run together with the co-op mod where that framework is not installed. (They also use a second spelling, "XtraChar":
+// the runner rewrites that to the first one in its copy of the mod.)
+global u8 global.xtrachar

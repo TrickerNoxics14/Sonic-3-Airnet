@@ -1,6 +1,6 @@
 # Sonic 3 AirNet
 
-**Online co-op for Sonic 3 A.I.R.** Up to four players, each on their own screen, in one game of Sonic 3 & Knuckles: on Windows, in the web browser, or both together.
+**Online co-op for Sonic 3 A.I.R.** Up to four players in one game of Sonic 3 & Knuckles: on Windows, in the web browser, or both together.
 
 [**Play in your browser**](https://trickernoxics14.github.io/Sonic-3-Airnet/) &nbsp;·&nbsp; [**Download for Windows**](https://github.com/TrickerNoxics14/Sonic-3-Airnet/releases/latest)
 
@@ -8,7 +8,9 @@
 
 ## Features
 
-- **Up to four players online.** Every player gets the full screen, their own controller and their own character, chosen in the lobby.
+- **Up to four players online.** Everybody picks Sonic, Tails or Knuckles in the lobby (the same one as somebody else, if you like) and has their own controller, rings, score and lives. A player who dies comes back without restarting the level for the others.
+- **Screens.** With two players, each has their own screen. With three or four, everybody shares one camera for now.
+- **Still to come.** Many level mechanisms (buttons, breakable walls, most zone-specific gadgets) react only to players 1 and 2; springs, spikes and platforms work for everybody.
 - **Lobbies that just work.** Browse the public lobby list, use **Quick Join**, or share a 6-digit code with friends for a private lobby. No setup, no port forwarding.
 - **Play anywhere.** The browser version runs on any modern desktop browser (WebAssembly). Windows and browser players share the same lobbies.
 - **Stays in sync.** Lockstep netplay keeps every game identical, compares the game state continuously and repairs any difference on its own.

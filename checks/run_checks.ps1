@@ -29,6 +29,10 @@ if (-not $checkRunMutex.WaitOne(0)) {
 }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
+# The test games must not react to the game controllers of this computer: somebody may be using one while the checks run, or one may drift. (The games read a
+# controller even when their window is not in front.) These are settings of the SDL library, and only this run and the games that it starts see them.
+foreach ($hint in 'SDL_XINPUT_ENABLED', 'SDL_DIRECTINPUT_ENABLED', 'SDL_JOYSTICK_RAWINPUT', 'SDL_JOYSTICK_HIDAPI', 'SDL_JOYSTICK_WGI') { Set-Item -Path "env:$hint" -Value '0' }
+
 # Accept "-Only D,F" as well as "-Only D F"
 $Only = @($Only | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().ToUpper() } | Where-Object { $_ })
 
@@ -1718,7 +1722,7 @@ public class RelayFlood
 
 				function Run-K([string]$name) { return (($kWanted.Count -eq 0) -or ($kWanted -contains $name)) }
 
-				function Install-KMods([bool]$withExtra, [int]$expectedPlayers = 4)
+				function Install-KMods([bool]$withExtra, [int]$expectedPlayers = 4, [string[]]$realMods = @())
 				{
 					# The harness and the test extra-slot character are fixtures of the checks (never packaged); the production mod comes first because the harness imports from it
 					$mods = @('DropInCoop')
@@ -1728,7 +1732,28 @@ public class RelayFlood
 						$target = Join-Path $modsFolder $name
 						if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
 					}
-					if ($withExtra)
+					if ($realMods.Count -gt 0)
+					{
+						# Community extra-slot mods from the local test cache: copied for the scenario and removed afterwards (never over an installed copy)
+						foreach ($name in $realMods)
+						{
+							$target = Join-Path $modsFolder $name
+							if (Test-Path -LiteralPath $target) { throw "mod already installed, not touching it: $name" }
+							$source = Join-Path $root ('test_mods_cache\unpacked\' + $name)
+							if (-not (Test-Path -LiteralPath $source)) { $source = Join-Path $checksDir ('harness\' + $name) }
+							Copy-Item -LiteralPath $source -Destination $target -Recurse
+							if ($name -like 'Extra Slot Modern*')
+							{
+								# The real mod's code, with its second spelling of the slot number rewritten to the first (see checks\harness\ExtraSlotShim)
+								foreach ($script in Get-ChildItem -LiteralPath (Join-Path $target 'scripts') -Recurse -Filter *.lemon)
+								{
+									[IO.File]::WriteAllText($script.FullName, ([IO.File]::ReadAllText($script.FullName) -creplace '\bXtraChar\b', 'global.xtrachar'))
+								}
+							}
+							$mods += $name
+						}
+					}
+					elseif ($withExtra)
 					{
 						Copy-Item (Join-Path $checksDir 'harness\ExtraSlotTestMod') (Join-Path $modsFolder 'ExtraSlotTestMod') -Recurse
 						$mods += 'ExtraSlotTestMod'
@@ -1759,10 +1784,10 @@ public class RelayFlood
 					return ,@([regex]::Matches($text, ('CHECK\|' + [regex]::Escape($name) + '\|PASS\|([^\r\n]*)')) | ForEach-Object { $_.Groups[1].Value })
 				}
 
-				function Invoke-KScenario([string]$id, [bool]$withExtra, [hashtable]$picks, [bool]$reconnects, [string]$gameZone, [int]$friendCount = 3, [hashtable]$hostExtra = @{}, [string[]]$friendInputs = @('128', '136', '132'), [string]$lastReport = 'charpick b')
+				function Invoke-KScenario([string]$id, [bool]$withExtra, [hashtable]$picks, [bool]$reconnects, [string]$gameZone, [int]$friendCount = 3, [hashtable]$hostExtra = @{}, [string[]]$friendInputs = @('128', '136', '132'), [string]$lastReport = 'charpick b', [string[]]$realMods = @())
 				{
 					# One host and three friends on this computer, all through the lobby screens. $picks: the S3AIR_CHARACTER of 'host', 'f1', 'f2', 'f3' (a missing key: no pick).
-					Install-KMods $withExtra ($friendCount + 1)
+					Install-KMods $withExtra ($friendCount + 1) $realMods
 					Stop-StartedProcesses
 					$code = New-SessionCode
 					$suffixes = @{ host = ('_k' + $id + 'h') }
@@ -1778,9 +1803,21 @@ public class RelayFlood
 					$hostVars['S3AIR_LOBBY_AUTOSTART'] = '85'; $hostVars['S3AIR_LOBBY_AUTOGAME'] = $gameZone; $hostVars['S3AIR_CHECK_CAPTURE_PREFIX'] = ($id + '-host')
 					if ($picks.ContainsKey('host')) { $hostVars['S3AIR_CHARACTER'] = $picks['host'] }
 					foreach ($extraKey in $hostExtra.Keys) { $hostVars[$extraKey] = $hostExtra[$extraKey] }
+					# S3AIR_CHECK_INTERNET=1: over the real internet instead of this computer's network. The host opens a private lobby on the real lobby server, the friends join it
+					# by its code, and everything they exchange goes through the relay server (they are all still on this one computer)
+					$internet = ($env:S3AIR_CHECK_INTERNET -eq '1')
+					$internetServer = 'wss://sonic3-airnet-relay.onrender.com'		# (with the test switches on, a game reaches no server unless a check names it)
+					if ($internet) { $hostVars['S3AIR_LOBBY_OPEN'] = 'hostprivate'; $hostVars.Remove('S3AIR_LOBBY_CODE'); $hostVars['S3AIR_LOBBY_SERVER'] = $internetServer }
 					$procs = @{}
 					$procs.host = Start-GameProcess $hostVars
 					Start-Sleep -Seconds 12
+					if ($internet)
+					{
+						$script:lobbyCode = ''
+						[void](Wait-Until { $script:lobbyCode = [regex]::Match((Get-NetLog $suffixes.host), 'lobby code (\d{6})').Groups[1].Value; [bool]$script:lobbyCode } 150)
+						if (-not $script:lobbyCode) { throw 'the lobby server gave the host no code' }
+						$code = $script:lobbyCode
+					}
 					$friendIndex = 0
 					$joinedOk = $true
 					foreach ($key in $friendKeys)
@@ -1791,6 +1828,7 @@ public class RelayFlood
 						$vars['S3AIR_PLAYER_NAME'] = ('Friend ' + $friendIndex); $vars['S3AIR_CHECK_CAPTURE_PREFIX'] = ($id + '-' + $key)
 						$vars['S3AIR_NETPLAY_TEST_INPUT'] = $friendInputs[$friendIndex - 1]
 						if ($picks.ContainsKey($key)) { $vars['S3AIR_CHARACTER'] = $picks[$key] }
+						if ($internet) { $vars['S3AIR_NETPLAY_NO_LAN_DISCOVERY'] = '1'; $vars['S3AIR_LOBBY_SERVER'] = $internetServer }
 						if ($reconnects -and $key -eq 'f2') { $vars['S3AIR_NETPLAY_LOBBY_DROP_TEST'] = '1' }		# its lobby connection breaks once and it comes back to the same slot and pick
 						if ($reconnects -and $key -eq 'f3') { $vars['S3AIR_NETPLAY_RECONNECT_TEST'] = '1' }			# its game connection breaks once while playing
 						$procs[$key] = Start-GameProcess $vars
@@ -1825,6 +1863,11 @@ public class RelayFlood
 						$texts[$key + '_online'] = $online
 					}
 					Stop-StartedProcesses
+					if ($internet)
+					{
+						$routes = @(foreach ($key in $friendKeys) { $(if ($texts[$key + '_online'] -match '(?m)^\[friend\].* state=5 .*relay=1') { 'relay' } else { 'NOT relay' }) })
+						Add-Result ($id + 'net') 'Over the internet: every friend played through the public relay server' (@($routes | Where-Object { $_ -ne 'relay' }).Count -eq 0 -and $routes.Count -eq $friendKeys.Count) ($routes -join ', ')
+					}
 					return [pscustomobject]@{ Texts = $texts; JoinedOk = $joinedOk; AllReady = $allReady; Started = $started; Reported = $reported; Code = $code }
 				}
 
@@ -1956,11 +1999,48 @@ public class RelayFlood
 				}
 				}
 
+				# --- K8, K9: players 2 and 3 pick an extra character that is based on Tails (K8: the test mod's slot 203; K9: the community mod "Modern Tails", slot 36)
+				$modernTails = @('ExtraSlotShim', 'Extra Slot Modern Tails')
+				foreach ($case in @(@{ id = 'K8'; host = 'sonic'; pick = 'extra203'; real = @(); expected = 'picks 0000 01cb 01cb 0000 bodies 0 1 1 255 p2actor 1 p2x 203 x3 203 x4 0 second 1 chars 0 party 3 p2dust 0' }, @{ id = 'K9'; host = 'tails'; pick = 'extra36'; real = $modernTails; expected = 'picks 0001 0124 0124 0000 bodies 1 1 1 255 p2actor 1 p2x 36 x3 36 x4 0 second 1 chars 2 party 3 p2dust 1' })) {
+				$id = $case.id
+				if ((Run-K $id) -and (($case.real.Count -eq 0) -or (Test-Path -LiteralPath (Join-Path $root 'test_mods_cache\unpacked\Extra Slot Modern Tails')))) {
+				try
+				{
+					$run = Invoke-KScenario $id ($case.real.Count -eq 0) @{ host = $case.host; f1 = $case.pick; f2 = $case.pick } $false '0x0001' 2 @{} @('128', '132') 'charpick carry3' $case.real
+					$t = $run.Texts
+					$all = $true; $detail = @(); $flights = @(); $carries = @()
+					foreach ($key in @('host', 'f1', 'f2'))
+					{
+						$a = Get-KReports $t[$key] 'charpick a'
+						$all = $all -and ($a.Count -ge 1) -and ($a[0] -eq $case.expected)
+						$detail += ($key + ': ' + $(if ($a.Count -ge 1) { $a[0] } else { 'no report' }))
+						$line = Get-KReports $t[$key] 'charpick fly3'; $flights += $(if ($line.Count -ge 1) { $line[0] } else { 'no report' })
+						$line = Get-KReports $t[$key] 'charpick carry3'; $carries += $(if ($line.Count -ge 1) { $line[0] } else { 'no report' })
+					}
+					Add-Result ($id + 'a') 'An extra character based on Tails for players 2 and 3, the same on every computer' ($run.JoinedOk -and $all) ($detail -join ' | ')
+					Add-Result ($id + 'f') 'Both fly like Tails' (@($flights | Where-Object { $_ -ne 'p2 1 p3 1' }).Count -eq 0) ($flights -join ' | ')
+					Add-Result ($id + 'c') 'Player 2 carries player 1' (@($carries | Where-Object { $_ -ne 'carry 1' }).Count -eq 0) ($carries -join ' | ')
+					Test-KSync $run $id 'an extra character based on Tails'
+					$errors = ($t.host + $t.f1 + $t.f2) -match $errorPattern
+					Add-Result ($id + 'e') 'No script errors or crashes' (-not $errors -and $run.Started -and $run.Reported) ("started: $($run.Started), all reported: $($run.Reported)")
+				}
+				catch
+				{
+					Add-Result ($id + 'a') "Character choice scenario $id ran" $false $_.Exception.Message
+				}
+				finally
+				{
+					Stop-StartedProcesses
+					foreach ($name in $case.real) { $target = Join-Path (Join-Path $appdata 'mods') $name; if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force } }
+				}
+				}
+				}
+
 				# --- K7: all four players are Tails
 				if (Run-K 'K7') {
 				try
 				{
-					$k7 = Invoke-KScenario 'K7' $false @{ host = 'tails'; f1 = 'tails'; f2 = 'tails'; f3 = 'tails' } $false '0x0001' 3 @{} @('128', '136', '132') 'charpick party3'
+					$k7 = Invoke-KScenario 'K7' $false @{ host = 'tails'; f1 = 'tails'; f2 = 'tails'; f3 = 'tails' } $false '0x0001' 3 @{} @('128', '136', '132') 'charpick spikes'
 					$t = $k7.Texts
 					$expected = 'picks 0001 0001 0001 0001 bodies 1 1 1 1 p2actor 1 p2x 0 x3 0 x4 0 second 1 chars 2 party 4 p2dust 1'
 					$all = $true; $detail = @()
@@ -1971,7 +2051,7 @@ public class RelayFlood
 						$detail += ($key + ': ' + $(if ($b.Count -ge 1) { $b[0] } else { 'no report' }))
 					}
 					Add-Result 'K7a' 'Four players, all Tails, on every computer' ($k7.JoinedOk -and $all) ($detail -join ' | ')
-					foreach ($more in @(@('party1', 'carry 1 hangs 1 by3 1', 'Player 3 (Tails) carries player 1'), @('party2', 'alive 1 restarted 0 took 0 1 let go 1', 'Player 3 dies: lets go, comes back and loses a life of their own'), @('party3', 'out 1 restarted 0 p1 1 p3 1', 'Player 4 spends the last life: watches, nothing restarts')))
+					foreach ($more in @(@('party1', 'carry 1 hangs 1 by3 1', 'Player 3 (Tails) carries player 1'), @('party2', 'alive 1 restarted 0 took 0 1 let go 1', 'Player 3 dies: lets go, comes back and loses a life of their own'), @('party3', 'out 1 restarted 0 p1 1 p3 1', 'Player 4 spends the last life: watches, nothing restarts'), @('spring', 'p2 1 p3 1', 'A level spring launches player 3 as it launches player 2'), @('spikes', 'p2 1 p3 1', 'Level spikes hurt player 3 as they hurt player 2')))
 					{
 						$got = @(foreach ($key in @('host', 'f1', 'f2', 'f3')) { $line = Get-KReports $t[$key] ('charpick ' + $more[0]); $(if ($line.Count -ge 1) { $line[0] } else { 'no report' }) })
 						Add-Result ('K7-' + $more[0]) $more[2] (@($got | Where-Object { $_ -ne $more[1] }).Count -eq 0) ($got -join ' | ')

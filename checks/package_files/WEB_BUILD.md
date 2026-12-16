@@ -86,9 +86,9 @@ also speaks UDP to Windows games, so browser and Windows players can be in the s
   page owner's default). "host:port" without a scheme means `wss://` (`ws://` for localhost and 127.x). A page served over https
   can only use `wss://` relays (browser rule), except `ws://127.0.0.1`.
 - Create a lobby, give the code to friends; friends choose JOIN WITH CODE (lobby codes only: join codes with an address need UDP).
-  Everything after that is the normal lobby (names, characters, ready, input delay, chat, host starts the game).
+  Everything after that is the normal lobby (names, characters, input delay, chat, host starts the game).
 - Everybody in a lobby needs the same game version (the netplay revision text, not the compile time) and the same mods. The browser
-  version has no mods, so Windows players have to switch their mods off to play with it.
+  version has the Drop-In Co-op mod switched on and no other, so Windows players keep that mod on (normal settings) and switch other mods off.
 - Input delay: the host's "Auto" delay plans for the unsteadiness of a relayed line (at least 1 frame, ping plus twice the
   measured deviation). A lost WebSocket packet holds back everything behind it (TCP), which shows as a short stutter, not as a desync.
 - A lost relay connection is made again by itself (every 0.5 to 8 s); the friend's game connection then restarts and the host puts

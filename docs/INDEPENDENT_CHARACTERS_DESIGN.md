@@ -48,7 +48,7 @@ Split screen, local co-op, competition and special stages, full boss/act complet
 1. **Two real players.** a) Player 1 can pick Tails; player 2 is Sonic, Knuckles or an extra character next to them. b) Tails can be any player, two Tails at once
    included (own tails, own sprites). Both done 2026-12-16.
 2. **Death and lives** as above, for players 1 and 2.
-3. **Players 3 and 4** with the same rules, then level gimmicks zone by zone.
+3. **Players 3 and 4** with the same rules, then level gimmicks zone by zone. Same rules done; gimmicks: springs and spikes done, the rest open.
 4. **Own screens** for players 3 and 4.
 
 Proof for every stage: automated checks that run real games (two or more computers' worth on this PC), comparing every player's position and state between them,

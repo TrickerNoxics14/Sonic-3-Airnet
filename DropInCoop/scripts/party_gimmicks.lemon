@@ -1,0 +1,191 @@
+//# script-feature-level(2)
+
+// Level objects that only know players 1 and 2, taught about players 3 and 4: springs and spikes.
+// The method is the one of party_platforms.lemon: an object keeps two contact bits per player, so player 2's bits are lent to player 3 or 4 while the object's own code
+// for player 2 runs for them, and then given back.
+
+global u32 dropin.solid_object		// The object of the last solid collision that players 3 and 4 went through (party_platforms.lemon)
+global u32 dropin.solid_hit3		// Its side / bottom hits for player 3 and player 4 (the same bits that stand for player 2)
+global u32 dropin.solid_hit4
+
+// Returns the contact bits of player 2, to be given back with "returnContacts"
+function u8 DropIn.lendContacts(u32 player)
+{
+	u8 original = objA0.flags2a & 0x50
+	objA0.flags2a &= ~0x50
+	if ((u8[player + 0x2a] & char.flag.ON_OBJECT) && u16[player + 0x42] == A0.u16)
+		objA0.flags2a |= object.flag.P2_ON_OBJECT
+	if ((u8[player + 0x2a] & char.flag.PUSHING) && abs(s16(u16[player + 0x10] - objA0.position.x.u16)) <= 48 && abs(s16(u16[player + 0x14] - objA0.position.y.u16)) <= 48)
+		objA0.flags2a |= object.flag.P2_PUSHING
+	return original
+}
+
+function void DropIn.returnContacts(u8 original)
+{
+	objA0.flags2a = (objA0.flags2a & ~0x50) | original
+}
+
+// Player 3 or 4 against a spring (A0); "kind": 0 up or down, 1 sideways, 2 diagonal
+function void DropIn.partySpring(u8 kind, bool flipY)
+{
+	if (DropIn.partyCount() <= 2 || competition_mode.active != 0)
+		return
+	pushAll()
+	u32 spring = A0
+	for (u8 index = 2; index < 4; ++index)
+	{
+		u32 player = DropIn.partyPlayer(index)
+		if (player == 0 || u8[player + 5] >= base_state.DIED)
+			continue
+		A0 = spring
+		u8 original = DropIn.lendContacts(player)
+		D4.u16 = objA0.position.x.u16
+		if (kind == 2)
+		{
+			D1.u16 = 27
+			D2.u16 = 16
+			A2 = flipY ? 0x023706 : 0x0236ea
+			A1 = player
+			D6 = 4
+			fn01dd24()
+		}
+		else
+		{
+			D1.u16 = kind == 0 ? 27 : 19
+			D2.u16 = kind == 0 ? 8 : 14
+			D3.u16 = kind == 1 ? 15 : flipY ? 9 : 16
+			D6 = 0
+			if (fn01dcb6_internal(player, 4))
+				fn01df90()
+		}
+		A0 = spring
+		A1 = player
+		if (kind == 1)
+		{
+			if (((D6 >> 16) & 0x02) != 0)
+			{
+				// Only from the side that the spring faces
+				D1.u8 = objA0.flags2a
+				D0.s16 = objA0.position.x.u16 - objA1.position.x.u16
+				if (D0.s16 >= 0)
+					D1.u8 ^= 0x01
+				if ((D1.u8 & 0x01) == 0)
+					SpringHorizontal.ApplyToCharacter()
+			}
+			DropIn.partyRunningIntoSpring()
+		}
+		else if (flipY)
+		{
+			if (D4.u16 == -2)
+			{
+				if (kind == 0)
+					SpringVerticalFlipped.ApplyToCharacter()
+				else
+					SpringDiagonalFlipped.ApplyToCharacter()
+			}
+		}
+		else if ((objA0.flags2a & object.flag.P2_ON_OBJECT) != 0)
+		{
+			if (kind == 0)
+				SpringVertical.ApplyToCharacter()
+			else
+				SpringDiagonal.ApplyToCharacter()
+		}
+		A0 = spring
+		DropIn.returnContacts(original)
+	}
+	popAll()
+}
+
+// The sideways spring also triggers for a player running into its reach (the game's "fn02326c", for the player in A1)
+function void DropIn.partyRunningIntoSpring()
+{
+	if (debug_mode.state || objA0.state == 0x03 || (u8[A1 + 0x2a] & char.flag.IN_AIR) != 0)
+		return
+	s16 speed = s16[A1 + 0x1c]
+	if (objA0.flags2a & 0x01)
+		speed = -speed
+	if (speed < 0)
+		return
+	u16 left = objA0.position.x.u16 - ((objA0.flags2a & 0x01) ? 0x28 : 0)
+	u16 px = objA1.position.x.u16
+	u16 py = objA1.position.y.u16
+	if (px >= left && px < left + 0x28 && py >= objA0.position.y.u16 - 0x18 && py < objA0.position.y.u16 + 0x18)
+	{
+		D0.u16 = left
+		SpringHorizontal.ApplyToCharacter()
+	}
+}
+
+function void SpringVertical.updateInternal(bool flipY)
+{
+	DropIn.partySpring(0, flipY)
+	base.SpringVertical.updateInternal(flipY)
+}
+
+//# address-hook(0x023050)
+function void SpringHorizontal.Update()
+{
+	DropIn.partySpring(1, false)
+	base.SpringHorizontal.Update()
+}
+
+function void SpringDiagonal.updateInternal(bool flipY)
+{
+	DropIn.partySpring(2, flipY)
+	base.SpringDiagonal.updateInternal(flipY)
+}
+
+// Spikes: players 3 and 4 get hurt by them like players 1 and 2 ("mode": 0 standing on top, 1 running into the side, 2 from below)
+function void DropIn.partySpikes(u32 spikes, u8 mode)
+{
+	if (DropIn.partyCount() <= 2 || competition_mode.active != 0 || u32[spikes] == 0 || dropin.solid_object != spikes)
+		return
+	pushAll()
+	for (u8 index = 2; index < 4; ++index)
+	{
+		u32 player = DropIn.partyPlayer(index)
+		if (player == 0 || u8[player + 5] >= base_state.DIED)
+			continue
+		u32 hit = index == 2 ? dropin.solid_hit3 : dropin.solid_hit4
+		bool touched = false
+		if (mode == 0)
+			touched = (u8[player + 0x2a] & char.flag.ON_OBJECT) != 0 && u16[player + 0x42] == u16(spikes)
+		else
+			touched = (hit & (mode == 1 ? 0x02 : 0x08)) != 0
+		if (touched)
+		{
+			A0 = spikes
+			A1 = player
+			DamageCharacter()
+		}
+	}
+	popAll()
+}
+
+//# address-hook(0x024090)
+function void Spikes.Update()
+{
+	u32 spikes = A0
+	dropin.solid_object = 0
+	base.Spikes.Update()
+	DropIn.partySpikes(spikes, 0)
+}
+
+//# address-hook(0x0240e2)
+function void fn0240e2()
+{
+	u32 spikes = A0
+	dropin.solid_object = 0
+	base.fn0240e2()
+	DropIn.partySpikes(spikes, 1)
+}
+
+//# address-hook(0x02413e)
+function void fn02413e()
+{
+	u32 spikes = A0
+	dropin.solid_object = 0
+	base.fn02413e()
+	DropIn.partySpikes(spikes, 2)
+}

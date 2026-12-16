@@ -58,3 +58,25 @@ function void ExtraChar.drawCharacterSprite_char202()
 	Renderer.drawRect(px - 7, py - 12, 14, 24, 0x40e060ff, renderQueue, false)
 	push(true)
 }
+
+
+// A third extra character, based on TAILS (slot 203): it has to move and fly like Tails for every player who picks it
+function void ExtraChar.startup_char203()
+{
+	++extratest.startups
+	global.characters = CHARS_TAILS_ALONE
+}
+
+function void ExtraChar.drawCharacterSprite_char203()
+{
+	u64 key = pop()
+	bool asSmallGhost = pop()
+	s16 py = s16(pop())
+	s16 px = s16(pop())
+	u8 variant = pop()
+	u8 character = pop()
+	++extratest.draws
+	u16 renderQueue = 0xa000 - char.sprite_priority
+	Renderer.drawRect(px - 7, py - 12, 14, 24, 0xf0a030ff, renderQueue, false)
+	push(true)
+}

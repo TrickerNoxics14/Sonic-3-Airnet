@@ -16,6 +16,7 @@ include party
 include tailsactor
 include charpick
 include party_platforms
+include party_gimmicks
 
 // Drop-In Co-op, milestone 2: single-screen drop-in / drop-out for the second player (Tails).
 //  - Controller 2 pressing Start during normal gameplay "joins": Tails becomes human-controlled.

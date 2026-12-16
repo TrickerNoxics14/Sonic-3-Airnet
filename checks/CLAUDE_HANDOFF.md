@@ -1156,3 +1156,11 @@ Nothing committed, pushed or published. The live web page and release v1.3.5 sti
 - Cause: GameRecorder (older than today). After a netplay state load it recorded the first snapshot as frame 0; when the next frame was a full-snapshot frame (every 180th) it wrote outside its list and crashed. The "Application has crashed!" box then held the joining game until the host dropped it. Fixed in Simulation.cpp and GameRecorder.cpp; R12 now forces that frame (S3AIR_NETPLAY_TEST_JOIN_ON_KEYFRAME) and failed before the fix. This closes the open R12 / freeze item above.
 - Tested now: players 3/4 dying and carrying (K7), starpost return and next-act return (K5-life5/6).
 - After the fix: K5, K7, R11/R12 18/18; L, L2, I, N 27/27; web build + web_net 89/89.
+
+## Tails mods, internet, first gimmicks - 2026-12-16 (not committed)
+
+- Test runner: SDL joystick backends are switched off for test games. An 8BitDo pad on this PC was feeding the test menus (changed character picks).
+- K8 (test mod slot 203, Tails base) and K9 (the community "Extra Slot Modern Tails" code) pass: fly, carry, sync. The Modern mods' own framework is not on this PC: K9 uses checks/harness/ExtraSlotShim and rewrites "XtraChar" in its copy. The cached "Extra Character Slots 6.2" alone does not satisfy them (they fail to compile without the co-op mod too).
+- Internet: S3AIR_CHECK_INTERNET=1 runs the K scenarios over the public relay (private lobby, code, relay only). K5+K7 20/20. Ping ~255 ms between two games on this PC through the relay; friends' input delay 15-17 frames.
+- Level gimmicks, stage 3 started: springs (all kinds) and spikes react to players 3 and 4 (DropInCoop/scripts/party_gimmicks.lemon, K7-spring/spikes, failed without it). Still players 1 and 2 only: buttons, breakable floors/walls, bumpers, collapsing things and every zone-specific gimmick (about 280 two-player places in 130 object scripts).
+- Verified on this code: K1,K5,K7 with 100 ms lag + 5% loss 27/27; K7,K8 13/13 (K9 passed in the run before the joystick change); I,N,R11 16/16; local F,P 69/71 (A3/A5 = old release zip). Browser build not rebuilt since the gimmick change.

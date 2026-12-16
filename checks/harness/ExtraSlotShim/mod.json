@@ -1,0 +1,9 @@
+{
+	"Metadata":
+	{
+		"Name": "ExtraSlotShim",
+		"Author": "checks",
+		"Description": "Test fixture only: declares the one name that the Modern extra-slot character mods expect from their framework",
+		"ModVersion": "1.0"
+	}
+}

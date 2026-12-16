@@ -9,6 +9,9 @@ function void DropIn.partyPlatforms(u8 mode, u32 width, u32 height, u32 offset, 
 		return
 	pushAll()
 	u32 platform = A0
+	dropin.solid_object = platform
+	dropin.solid_hit3 = 0
+	dropin.solid_hit4 = 0
 	for (u8 index = 2; index < 4; ++index)
 	{
 		u32 player = DropIn.partyPlayer(index)
@@ -36,6 +39,10 @@ function void DropIn.partyPlatforms(u8 mode, u32 width, u32 height, u32 offset, 
 			fn01dddc()
 		else
 			fn01de36()
+		if (index == 2)
+			dropin.solid_hit3 = D6 >> 16
+		else
+			dropin.solid_hit4 = D6 >> 16
 		A0 = platform
 		objA0.flags2a = (objA0.flags2a & ~0x50) | originalContacts
 	}

@@ -19,6 +19,8 @@ global u32 charpick.more_levelframe
 global u8 charpick.more_lives1
 global u8 charpick.more_lives3
 global u16 charpick.post_x
+global u8 charpick.hit2				// Level gimmicks (four players): did player 2 / player 3 react to it
+global u8 charpick.hit3
 global u32 charpick.report_g
 global u8 charpick.step				// The death steps: 1 player 1 dies, 2 player 2 dies, 3 player 2 spends the last life, 4 player 1 dies with nobody else left
 global u32 charpick.step_frame
@@ -95,6 +97,61 @@ function bool DropIn.infiniteLives()
 {
 	return false
 }
+function void CharPick.takeOff(u32 player, u16 px, u16 py)
+{
+	pushAll()
+	A0 = player
+	char.flags = char.flag.IN_AIR
+	char.velocity.x = 0
+	char.velocity.y = -0x100
+	char.double_jump_state = 1
+	u8[A0 + 0x25] = 240			// Tails' flight timer
+	u16[A0 + 0x10] = px
+	u16[A0 + 0x14] = py
+	popAll()
+}
+// Tails' own movement is running: still in flight, and the flight timer counts down
+function u8 CharPick.isFlying(u32 player)
+{
+	return (u8[player + 0x2f] != 0 && u8[player + 0x25] < 240) ? 1 : 0
+}
+// Creates one object of the level (a spring, spikes) left and one right of player 1, standing on player 1's ground, and lets a player fall onto each
+function void CharPick.dropOnto(u32 left, u32 right, u32 update, u16 below)
+{
+	u16 px = u16[DropIn.P1 + 0x10]
+	u16 py = u16[DropIn.P1 + 0x14]
+	CharPick.spawn(update, px - 0x40, py + below)
+	CharPick.spawn(update, px + 0x40, py + below)
+	CharPick.place(left, px - 0x40, py - 0x30)
+	CharPick.place(right, px + 0x40, py - 0x30)
+}
+function void CharPick.spawn(u32 update, u16 px, u16 py)
+{
+	pushAll()
+	if (allocDynamicObjectStd())
+	{
+		u32[A1] = update
+		objA1.position.x.u16 = px
+		objA1.position.y.u16 = py
+		u8[A1 + 0x04] = render_flag.WORLD
+	}
+	popAll()
+}
+function void CharPick.place(u32 player, u16 px, u16 py)
+{
+	pushAll()
+	A0 = player
+	char.base_state = base_state.NORMAL
+	char.control_flags = 0
+	char.flags = char.flag.IN_AIR
+	char.position.x.u16 = px
+	char.position.y.u16 = py
+	char.velocity.x = 0
+	char.velocity.y = 0
+	char.groundspeed = 0
+	char.double_jump_state = 0
+	popAll()
+}
 function void CharPick.beginMore(u8 step, u32 player)
 {
 	charpick.more = step
@@ -136,6 +193,8 @@ function void UpdateGameObjects()
 	if (global.characters == CHARS_TAILS_ALONE && charpick.report_c != 0 && charpick.report_g == 0 && charpick.report_f != 0)
 		control.pad1 = 0x0100
 	if (CharPick.EXPECTED_PLAYERS == 4 && charpick.more == 1)
+		control.pad1 = 0x0100			// player 1 holds Up: agrees to be carried
+	if (CharPick.EXPECTED_PLAYERS == 3 && charpick.more == 1)
 		control.pad1 = 0x0100			// player 1 holds Up: agrees to be carried
 	base.UpdateGameObjects()
 
@@ -315,6 +374,85 @@ function void UpdateGameObjects()
 		{
 			charpick.more = 4
 			Checks.report("charpick party3", 1, stringformat("out %d restarted %d p1 %d p3 %d", u8[fourth + 5] == base_state.INACTIVE ? 1 : 0, level.framecounter < charpick.more_levelframe ? 1 : 0, u8[DropIn.P1 + 5] == base_state.NORMAL ? 1 : 0, u8[third + 5] == base_state.NORMAL ? 1 : 0))
+			charpick.more_frame = charpick.frame
+		}
+		else if (charpick.more == 4 && charpick.frame >= charpick.more_frame + 60)
+		{
+			// A spring of the game under player 2 (left of player 1) and under player 3 (right of player 1)
+			charpick.more = 5
+			charpick.more_frame = charpick.frame
+			charpick.hit2 = 0
+			charpick.hit3 = 0
+			CharPick.dropOnto(DropIn.P2, third, addressof(Spring.BaseUpdate), 0x0b)
+		}
+		else if (charpick.more == 5)
+		{
+			if (s16[DropIn.P2 + 0x1a] < -0x800)
+				charpick.hit2 = 1
+			if (s16[third + 0x1a] < -0x800)
+				charpick.hit3 = 1
+			if (charpick.frame >= charpick.more_frame + 90)
+			{
+				Checks.report("charpick spring", 1, stringformat("p2 %d p3 %d", charpick.hit2, charpick.hit3))
+				charpick.more = 6
+				charpick.more_frame = charpick.frame
+			}
+		}
+		else if (charpick.more == 6 && charpick.frame >= charpick.more_frame + 180)
+		{
+			// Spikes under both; with a few rings, being hurt costs the rings and nothing else
+			charpick.more = 7
+			charpick.more_frame = charpick.frame
+			charpick.hit2 = 0
+			charpick.hit3 = 0
+			ring_counter.player2 = 5
+			System.setGlobalVariableValueByName("dropin.rings3", 5)
+			u8[DropIn.P2 + 0x34] = 0
+			u8[third + 0x34] = 0
+			CharPick.dropOnto(DropIn.P2, third, addressof(Spikes.Init), 0x03)
+		}
+		else if (charpick.more == 7)
+		{
+			if (u8[DropIn.P2 + 5] == base_state.HURT)
+				charpick.hit2 = 1
+			if (u8[third + 5] == base_state.HURT)
+				charpick.hit3 = 1
+			if (charpick.frame >= charpick.more_frame + 60)
+			{
+				charpick.more = 8
+				Checks.report("charpick spikes", 1, stringformat("p2 %d p3 %d", charpick.hit2, charpick.hit3))
+			}
+		}
+	}
+
+	// Three players, players 2 and 3 an extra character based on Tails: both fly, and player 2 carries player 1
+	if (CharPick.EXPECTED_PLAYERS == 3 && charpick.report_b != 0 && DropIn.partyCount() == 3)
+	{
+		u32 third = DropIn.partyPlayer(2)
+		if (charpick.more == 0 && charpick.frame >= charpick.report_b + 60)
+		{
+			charpick.more = 1
+			charpick.more_frame = charpick.frame
+			CharPick.takeOff(DropIn.P2, u16[DropIn.P1 + 0x10], u16[DropIn.P1 + 0x14] - 0x28)
+			CharPick.takeOff(third, u16[DropIn.P1 + 0x10] + 0x40, u16[DropIn.P1 + 0x14] - 0x20)
+		}
+		else if (charpick.more == 1)
+		{
+			if (u8[DropIn.P1 + 0x2e] == 0)
+			{
+				u16[DropIn.P2 + 0x10] = u16[DropIn.P1 + 0x10]
+				u16[DropIn.P2 + 0x14] = u16[DropIn.P1 + 0x14] - 0x28
+				s16[DropIn.P2 + 0x18] = 0
+				s16[DropIn.P2 + 0x1a] = -0x200
+			}
+			if (charpick.frame == charpick.more_frame + 8)
+				Checks.report("charpick fly3", 1, stringformat("p2 %d p3 %d", CharPick.isFlying(DropIn.P2), CharPick.isFlying(third)))
+			if (charpick.frame >= charpick.more_frame + 32)
+			{
+				charpick.more = 2
+				Checks.report("charpick carry3", 1, stringformat("carry %d", u8[DropIn.P1 + 0x2e] != 0 ? 1 : 0))
+				Checks.capture("charpick-extra")
+			}
 		}
 	}
 
