@@ -885,3 +885,10 @@ stored searches to catch new copies early. Keep entries short; edit freely.
 - Siblings: NetplayManager.cpp browser failure text 'Browsers cannot use mods' fixed (same assumption) · checks/web_net/run_web_net_checks.mjs withNativeGame started with no mods fixed (now set up like the release) · other packaged content (data packages, scripts, config) not a bug (not part of the compatibility identity)
 - Guard: web_net N0/N1c: the Windows side is set up as released and the browser must load its game
 - Lesson: A cross-play test is only worth something if each side is installed the way a player gets it.
+
+## 2026-12-16 · native-argument-quoting · powershell
+- Seed: checks/release.ps1 - release notes containing quotation marks were split into several arguments, so gh release create failed after the tag had been pushed
+- Broken assumption: Windows PowerShell hands a string to a native program as one argument
+- Search: `grep -n -- '--notes \|--body \|-m $' checks/*.ps1`
+- Siblings: checks/publish_pages.ps1 commit message not a bug (already passed as a file (-F))
+- Guard: free text goes to native tools as a file (--notes-file)

@@ -1113,3 +1113,11 @@ Nothing committed, pushed or published. The live web page and release v1.3.5 sti
   - T6b/T6c: the host shows "Waiting for Player: no answer (2 s)" while the friend's browser loads the level. First time T6 ran in a real level; not known whether the mod adds to it.
 - Note: the co-op mod's setting values are part of the compatibility identity, so a Windows player who changes a co-op setting in the Mods menu is refused by browser players with defaults.
 - Owner requirement (2026-12-16): with independent characters, player 1 must be able to pick Tails again.
+
+## Release v1.4.0 published - 2026-12-16 (owner: "publish it and make a new release")
+
+- origin/main had three commits from 2026-12-15 (browser version label, build-specific web asset URLs, readme); merged (conflict only in build_web.ps1). The readme told players to switch mods off for browser play; corrected.
+- Pushed 40fb3e9 to main and browser-multiplayer; release v1.4.0 (lobby protocol 4, incompatible with 1.3.x); gh-pages b3ce698.
+- Before publishing on the merged tree: core 303/303, relay 80/80, web_net A,K,O,L,S,X,N,W,WM --native 89/89, zip and web build scanned.
+- release.ps1 failed at gh release create (quotation marks in the notes); release created by hand with --notes-file; script fixed (local commit, not pushed yet: a push restarts the Render relay).
+- Open: B2 resync at level start on the jitter line; T6 "Waiting for Player" banner while the browser loads; F19 (player 1 death before a checkpoint) and F20 not listed in run_checks yet; co-op mod setting values are part of compatibility. Next: independent characters, including Tails for player 1.

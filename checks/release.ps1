@@ -194,12 +194,15 @@ if ($DryRun)
 # ---- 6. Publish -----------------------------------------------------------------------------------------------------------------------------
 & gh auth status 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) { Fail "the gh CLI is not logged in (gh auth login). Nothing was tagged or pushed." }
+# The notes go to gh as a file: Windows PowerShell 5.1 splits an argument that contains quotation marks into several words
+$notesFile = Join-Path $releaseDir "release-notes.txt"
+[IO.File]::WriteAllText($notesFile, $Notes)
 Run-Git tag -a $tag -m ("Release " + $Version) | Out-Null
 Run-Git push origin $tag | Out-Null
-& gh release create $tag @files --title $tag --notes $Notes
+& gh release create $tag @files --title $tag --notes-file $notesFile
 if ($LASTEXITCODE -ne 0)
 {
-	Write-Host ("The tag " + $tag + " was pushed but gh release create failed. Fix the problem and run: gh release create " + $tag + " <files in " + $releaseDir + ">") -ForegroundColor Yellow
+	Write-Host ("The tag " + $tag + " was pushed but gh release create failed. Fix the problem and run: gh release create " + $tag + " <files in " + $releaseDir + "> --notes-file " + $notesFile) -ForegroundColor Yellow
 	exit 1
 }
 Write-Host ("Published " + $tag) -ForegroundColor Green
