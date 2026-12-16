@@ -701,6 +701,10 @@ bool NetplayHost::canBeginNextFrame(uint32 frameNumber)
 	switch (mJoinPhase)
 	{
 		case JoinPhase::WAITING_FOR_FRAME_BOUNDARY:
+			// Developer test switch: hand the game over right before a frame that the game recorder stores as a full snapshot (every 180th),
+			// the case in which the joining game used to crash
+			if (nullptr != TestHooks::getEnv("S3AIR_NETPLAY_TEST_JOIN_ON_KEYFRAME") && (frameNumber % 180) != 179)
+				break;
 			// This is the moment between two frames: the game state can be saved consistently now
 			beginJoinTransfer(frameNumber);
 			return false;

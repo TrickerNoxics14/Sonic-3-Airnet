@@ -1904,7 +1904,7 @@ public class RelayFlood
 				if (Run-K $id) {
 				try
 				{
-					$k5 = Invoke-KScenario $id $false @{ host = 'tails'; f1 = $case.friend } $false '0x0001' 1 @{} @('136') $(if ($case.friend -eq 'tails') { 'charpick g' } else { 'charpick life4' })
+					$k5 = Invoke-KScenario $id $false @{ host = 'tails'; f1 = $case.friend } $false '0x0001' 1 @{} @('136') $(if ($case.friend -eq 'tails') { 'charpick g' } else { 'charpick life6' })
 					$t = $k5.Texts
 					$expected = 'picks 0001 ' + $case.pick + ' 0002 0000 bodies 1 ' + $case.body + ' 255 255 p2actor 1 p2x 0 x3 0 x4 0 second 1 chars 2 party 2 p2dust 1'
 					$allExpected = $true; $detail = @(); $driven = $true; $tailsDetail = @()
@@ -1929,6 +1929,14 @@ public class RelayFlood
 						$got = @(foreach ($key in @('host', 'f1')) { $line = Get-KReports $t[$key] ('charpick ' + $step); $(if ($line.Count -ge 1) { $line[0] } else { 'no report' }) })
 						Add-Result ($id + '-' + $step) $names[$step] (@($got | Where-Object { $_ -ne $wanted[$step] }).Count -eq 0) ($got -join ' | ')
 					}
+					if ($case.friend -eq 'knuckles')
+					{
+						foreach ($more in @(@('life5', 'alive 1 restarted 0 post 1', 'Player 1 dies with a team starpost set: comes back at the starpost'), @('life6', 'was out 1 alive 1 lives 3', 'A player with no lives left returns with the next act')))
+						{
+							$got = @(foreach ($key in @('host', 'f1')) { $line = Get-KReports $t[$key] ('charpick ' + $more[0]); $(if ($line.Count -ge 1) { $line[0] } else { 'no report' }) })
+							Add-Result ($id + '-' + $more[0]) $more[2] (@($got | Where-Object { $_ -ne $more[1] }).Count -eq 0) ($got -join ' | ')
+						}
+					}
 					if ($case.friend -eq 'tails')
 					{
 						$flights = @(foreach ($key in @('host', 'f1')) { $line = Get-KReports $t[$key] 'charpick f'; $(if ($line.Count -ge 1) { $line[0] } else { 'no report' }) })
@@ -1952,7 +1960,7 @@ public class RelayFlood
 				if (Run-K 'K7') {
 				try
 				{
-					$k7 = Invoke-KScenario 'K7' $false @{ host = 'tails'; f1 = 'tails'; f2 = 'tails'; f3 = 'tails' } $false '0x0001'
+					$k7 = Invoke-KScenario 'K7' $false @{ host = 'tails'; f1 = 'tails'; f2 = 'tails'; f3 = 'tails' } $false '0x0001' 3 @{} @('128', '136', '132') 'charpick party3'
 					$t = $k7.Texts
 					$expected = 'picks 0001 0001 0001 0001 bodies 1 1 1 1 p2actor 1 p2x 0 x3 0 x4 0 second 1 chars 2 party 4 p2dust 1'
 					$all = $true; $detail = @()
@@ -1963,6 +1971,11 @@ public class RelayFlood
 						$detail += ($key + ': ' + $(if ($b.Count -ge 1) { $b[0] } else { 'no report' }))
 					}
 					Add-Result 'K7a' 'Four players, all Tails, on every computer' ($k7.JoinedOk -and $all) ($detail -join ' | ')
+					foreach ($more in @(@('party1', 'carry 1 hangs 1 by3 1', 'Player 3 (Tails) carries player 1'), @('party2', 'alive 1 restarted 0 took 0 1 let go 1', 'Player 3 dies: lets go, comes back and loses a life of their own'), @('party3', 'out 1 restarted 0 p1 1 p3 1', 'Player 4 spends the last life: watches, nothing restarts')))
+					{
+						$got = @(foreach ($key in @('host', 'f1', 'f2', 'f3')) { $line = Get-KReports $t[$key] ('charpick ' + $more[0]); $(if ($line.Count -ge 1) { $line[0] } else { 'no report' }) })
+						Add-Result ('K7-' + $more[0]) $more[2] (@($got | Where-Object { $_ -ne $more[1] }).Count -eq 0) ($got -join ' | ')
+					}
 					Test-KSync $k7 'K7' 'four Tails'
 					$errors = ($t.host + $t.f1 + $t.f2 + $t.f3) -match $errorPattern
 					Add-Result 'K7e' 'No script errors or crashes with four Tails' (-not $errors -and $k7.Started -and $k7.Reported) ("started: $($k7.Started), all reported: $($k7.Reported)")
@@ -2556,7 +2569,7 @@ public class RelayFlood
 					# Three players, because the host cannot start a game whose only friend is away. START GAME comes 35 seconds after the first friend is in. The second friend
 					# (player 3, who picks Sonic instead of the slot's own Knuckles) drops a few seconds after joining and stays away until the game is running.
 					$r11Code = New-SessionCode
-					[void](Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'hostlan'; 'S3AIR_LOBBY_CODE' = $r11Code; 'S3AIR_LOGNAME' = '_rhost'; 'S3AIR_LOBBY_AUTOSTART' = '35'; 'S3AIR_LOBBY_AUTOGAME' = '0x0001' })
+					[void](Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'hostlan'; 'S3AIR_LOBBY_CODE' = $r11Code; 'S3AIR_LOGNAME' = '_rhost'; 'S3AIR_LOBBY_AUTOSTART' = '35'; 'S3AIR_LOBBY_AUTOGAME' = '0x0001'; 'S3AIR_NETPLAY_TEST_JOIN_ON_KEYFRAME' = '1' })
 					Start-Sleep -Seconds 10
 					[void](Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'join'; 'S3AIR_LOBBY_CODE' = $r11Code; 'S3AIR_LOGNAME' = '_rf1' })
 					[void](Wait-Until { (Get-NetLog '_rhost') -match 'a friend proved the code and is player 2' } 90)

@@ -1150,3 +1150,9 @@ Nothing committed, pushed or published. The live web page and release v1.3.5 sti
 - Final run on this code: core tests 0 failures; online L/L2, N (on an unchanged C++ build) and K, I, R 61/62; local F,P 69/71 (A3/A5 = old release zip); web build + web_net 89/89.
 - OPEN, intermittent: R12 failed once (friend rejoining a running game froze right after "game state loaded"; host dropped it 31 s later; no error logged). Then passed 6/6. Cause unknown; not reproduced.
 - K5e once reported "started: False": the test's 120 s wait was 10 s short of the autostart; wait is now 240 s.
+
+## The rejoin "freeze" was a crash; gaps tested - 2026-12-16
+
+- Cause: GameRecorder (older than today). After a netplay state load it recorded the first snapshot as frame 0; when the next frame was a full-snapshot frame (every 180th) it wrote outside its list and crashed. The "Application has crashed!" box then held the joining game until the host dropped it. Fixed in Simulation.cpp and GameRecorder.cpp; R12 now forces that frame (S3AIR_NETPLAY_TEST_JOIN_ON_KEYFRAME) and failed before the fix. This closes the open R12 / freeze item above.
+- Tested now: players 3/4 dying and carrying (K7), starpost return and next-act return (K5-life5/6).
+- After the fix: K5, K7, R11/R12 18/18; L, L2, I, N 27/27; web build + web_net 89/89.

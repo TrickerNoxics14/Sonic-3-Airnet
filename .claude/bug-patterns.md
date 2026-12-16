@@ -899,3 +899,10 @@ stored searches to catch new copies early. Keep entries short; edit freely.
 - Search: `grep -rn 'isMainCharacter(CHARACTER_TAILS)\|char.character == CHARACTER_TAILS' sonic3air_online_stable_source/Oxygen/sonic3air/scripts/maingame`
 - Siblings: converted Sonic/Knuckles/extra player 2 (K3d) fixed · second Tails next to a Tails host (K6d) fixed · players 3 and 4 not a bug (CheckDiedStateEnd already returns for them)
 - Guard: run_checks K3d, K5d, K6d
+
+## 2026-12-16 · index-from-assumed-start · cpp
+- Seed: oxygen/simulation/GameRecorder.cpp:addFrameInternal — a friend joining a running netplay game crashed when the next frame stored a full snapshot
+- Broken assumption: recorded frames start at 0 and stay contiguous; loading a netplay state at frame N breaks that
+- Search: `grep -rn 'mRangeStart\|recordKeyFrame(0' sonic3air_online_stable_source/Oxygen/oxygenengine/source/oxygen/simulation`
+- Siblings: Simulation.cpp initial keyframe recorded as frame 0 fixed · GameRecorder getFrameInternal / discardFramesAfter not a bug (range-checked)
+- Guard: run_checks R12 with S3AIR_NETPLAY_TEST_JOIN_ON_KEYFRAME

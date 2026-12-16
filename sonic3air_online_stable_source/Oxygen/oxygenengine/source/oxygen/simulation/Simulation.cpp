@@ -399,7 +399,8 @@ bool Simulation::generateFrame()
 		// Game recorder: Save initial frame
 		if (mGameRecorder.isRecording() && mGameRecorder.getRangeEnd() == 0)
 		{
-			recordKeyFrame(0, *this, mGameRecorder, GameRecorder::InputData());
+			// (not always frame 0: a netplay game that was joined starts at the host's frame)
+			recordKeyFrame(mFrameNumber, *this, mGameRecorder, GameRecorder::InputData());
 		}
 
 		controlsIn.beginInputUpdate();

@@ -13,6 +13,12 @@ global u32 charpick.frame
 global u32 charpick.report_a
 global u32 charpick.report_b
 global u32 charpick.report_c
+global u8 charpick.more				// Further steps: two players: starpost, next act; four players: carry, player 3 dies, player 4 spends the last life
+global u32 charpick.more_frame
+global u32 charpick.more_levelframe
+global u8 charpick.more_lives1
+global u8 charpick.more_lives3
+global u16 charpick.post_x
 global u32 charpick.report_g
 global u8 charpick.step				// The death steps: 1 player 1 dies, 2 player 2 dies, 3 player 2 spends the last life, 4 player 1 dies with nobody else left
 global u32 charpick.step_frame
@@ -89,6 +95,19 @@ function bool DropIn.infiniteLives()
 {
 	return false
 }
+function void CharPick.beginMore(u8 step, u32 player)
+{
+	charpick.more = step
+	charpick.more_frame = charpick.frame
+	charpick.more_levelframe = level.framecounter
+	charpick.more_lives1 = lives_counter
+	charpick.more_lives3 = u8(System.getGlobalVariableValueByName("dropin.lives3"))
+	pushAll()
+	A0 = player
+	char.base_state = base_state.DIED
+	char.velocity.y = -0x700
+	popAll()
+}
 function void CharPick.beginStep(u8 step, u32 player)
 {
 	charpick.step = step
@@ -116,6 +135,8 @@ function void UpdateGameObjects()
 	}
 	if (global.characters == CHARS_TAILS_ALONE && charpick.report_c != 0 && charpick.report_g == 0 && charpick.report_f != 0)
 		control.pad1 = 0x0100
+	if (CharPick.EXPECTED_PLAYERS == 4 && charpick.more == 1)
+		control.pad1 = 0x0100			// player 1 holds Up: agrees to be carried
 	base.UpdateGameObjects()
 
 	// Two Tails: player 2 flies; player 1's flight timer is left alone
@@ -167,7 +188,7 @@ function void UpdateGameObjects()
 	}
 
 	// Deaths: nobody disturbs anybody else, everybody has lives of their own, and the level starts again only when nobody is left
-	if (charpick.report_b != 0 && charpick.step < 5 && charpick.frame >= charpick.report_b + 60)
+	if (CharPick.EXPECTED_PLAYERS == 2 && charpick.report_b != 0 && charpick.step < 5 && charpick.frame >= charpick.report_b + 60)
 	{
 		u8 lives2 = u8(System.getGlobalVariableValueByName("dropin.lives2"))
 		bool restarted = level.framecounter < charpick.step_levelframe
@@ -203,6 +224,98 @@ function void UpdateGameObjects()
 		charpick.report_c = charpick.frame
 		Checks.report("charpick life4", 1, stringformat("restarted %d p1 %d p2 %d", level.framecounter < charpick.step_levelframe ? 1 : 0, u8[DropIn.P1 + 5] == base_state.NORMAL ? 1 : 0, u8[DropIn.P2 + 5] == base_state.NORMAL ? 1 : 0))
 		Checks.capture("charpick-restart")
+	}
+
+	// Two players (a Tails host with Knuckles): a starpost brings player 1 back to it, and a player with no lives returns with the next act
+	if (CharPick.EXPECTED_PLAYERS == 2 && global.characters == CHARS_TAILS_ALONE && charpick.report_c != 0 && u8[DropIn.P2 + 0x38] == CHARACTER_KNUCKLES)
+	{
+		if (charpick.more == 0 && charpick.frame >= charpick.report_c + 120 && u8[DropIn.P1 + 5] == base_state.NORMAL)
+		{
+			// the team starpost, a little left of player 1 (player 2 has walked off to the right, so "beside a teammate" would be somewhere else)
+			charpick.post_x = u16[DropIn.P1 + 0x10] - 0x30
+			System.setGlobalVariableValueByName("dropin.team_checkpoint_valid", 1)
+			System.setGlobalVariableValueByName("dropin.team_checkpoint_zone", global.zone_act)
+			System.setGlobalVariableValueByName("dropin.team_checkpoint_number", checkpoint.number)
+			System.setGlobalVariableValueByName("dropin.team_checkpoint_x", charpick.post_x)
+			System.setGlobalVariableValueByName("dropin.team_checkpoint_y", u16[DropIn.P1 + 0x14])
+			System.setGlobalVariableValueByName("dropin.team_checkpoint_layer", u16[DropIn.P1 + 0x46])
+			System.setGlobalVariableValueByName("dropin.team_checkpoint_sprite", u16[DropIn.P1 + 0x0a])
+			System.setGlobalVariableValueByName("dropin.team_checkpoint_height", u8[DropIn.P1 + 0x1e])
+			System.setGlobalVariableValueByName("dropin.team_checkpoint_gravity", 0)
+			System.setGlobalVariableValueByName("dropin.team_checkpoint_profile", DropIn.getScrollProfile())
+			lives_counter = 5
+			CharPick.beginMore(1, DropIn.P1)
+		}
+		else if (charpick.more == 1 && charpick.frame >= charpick.more_frame + 300)
+		{
+			s32 off = s32(u16[DropIn.P1 + 0x10]) - s32(charpick.post_x)
+			Checks.report("charpick life5", 1, stringformat("alive %d restarted %d post %d", u8[DropIn.P1 + 5] == base_state.NORMAL ? 1 : 0, level.framecounter < charpick.more_levelframe ? 1 : 0, abs(off) < 12 ? 1 : 0))
+			System.setGlobalVariableValueByName("dropin.team_checkpoint_valid", 0)
+			System.setGlobalVariableValueByName("dropin.lives2", 1)
+			CharPick.beginMore(2, DropIn.P2)
+		}
+		else if (charpick.more == 2 && charpick.frame >= charpick.more_frame + 300)
+		{
+			charpick.more = 3
+			charpick.more_frame = charpick.frame
+			charpick.more_lives3 = u8[DropIn.P2 + 5] == base_state.INACTIVE ? 1 : 0
+			System.setGlobalVariableValueByName("dropin.lives_zone", 0xfffe)		// what the next act does to the lives
+		}
+		else if (charpick.more == 3 && charpick.frame >= charpick.more_frame + 60)
+		{
+			charpick.more = 4
+			Checks.report("charpick life6", 1, stringformat("was out %d alive %d lives %d", charpick.more_lives3, u8[DropIn.P2 + 5] == base_state.NORMAL ? 1 : 0, u8(System.getGlobalVariableValueByName("dropin.lives2"))))
+		}
+	}
+
+	// Four players, all Tails: player 3 carries player 1; then player 3 dies, then player 4 spends the last life
+	if (CharPick.EXPECTED_PLAYERS == 4 && global.characters == CHARS_TAILS_ALONE && charpick.report_b != 0 && DropIn.partyCount() == 4)
+	{
+		u32 third = DropIn.partyPlayer(2)
+		u32 fourth = DropIn.partyPlayer(3)
+		if (charpick.more == 0 && charpick.frame >= charpick.report_b + 60)
+		{
+			charpick.more = 1
+			charpick.more_frame = charpick.frame
+			pushAll()
+			A0 = third
+			char.flags = char.flag.IN_AIR
+			char.velocity.x = 0
+			char.velocity.y = -0x100
+			char.double_jump_state = 1
+			u8[A0 + 0x25] = 240
+			popAll()
+			u16[third + 0x10] = u16[DropIn.P1 + 0x10]
+			u16[third + 0x14] = u16[DropIn.P1 + 0x14] - 0x28
+		}
+		else if (charpick.more == 1)
+		{
+			if (u8[DropIn.P1 + 0x2e] == 0)
+			{
+				u16[third + 0x10] = u16[DropIn.P1 + 0x10]
+				u16[third + 0x14] = u16[DropIn.P1 + 0x14] - 0x28
+				s16[third + 0x18] = 0
+				s16[third + 0x1a] = -0x200
+			}
+			if (charpick.frame >= charpick.more_frame + 32)
+			{
+				Checks.report("charpick party1", 1, stringformat("carry %d hangs %d by3 %d", u8[DropIn.P1 + 0x2e] != 0 ? 1 : 0, u8[DropIn.P1 + 0x20] == char.state.HANGING ? 1 : 0, u8(System.getGlobalVariableValueByName("dropin.tails_carry3")) != 0 ? 1 : 0))
+				Checks.capture("charpick-party")
+				lives_counter = 5
+				CharPick.beginMore(2, third)
+			}
+		}
+		else if (charpick.more == 2 && charpick.frame >= charpick.more_frame + 300)
+		{
+			Checks.report("charpick party2", 1, stringformat("alive %d restarted %d took %d %d let go %d", u8[third + 5] == base_state.NORMAL ? 1 : 0, level.framecounter < charpick.more_levelframe ? 1 : 0, charpick.more_lives1 - lives_counter, charpick.more_lives3 - u8(System.getGlobalVariableValueByName("dropin.lives3")), u8(System.getGlobalVariableValueByName("dropin.tails_carry3")) == 0 ? 1 : 0))
+			System.setGlobalVariableValueByName("dropin.lives4", 1)
+			CharPick.beginMore(3, fourth)
+		}
+		else if (charpick.more == 3 && charpick.frame >= charpick.more_frame + 300)
+		{
+			charpick.more = 4
+			Checks.report("charpick party3", 1, stringformat("out %d restarted %d p1 %d p3 %d", u8[fourth + 5] == base_state.INACTIVE ? 1 : 0, level.framecounter < charpick.more_levelframe ? 1 : 0, u8[DropIn.P1 + 5] == base_state.NORMAL ? 1 : 0, u8[third + 5] == base_state.NORMAL ? 1 : 0))
+		}
 	}
 
 	// A body that is set up the way the picks say: wait until everybody who is going to play is in (four players), and player 2 was turned if it was asked to be

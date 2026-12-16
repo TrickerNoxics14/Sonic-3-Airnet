@@ -54,20 +54,11 @@ void GameRecorder::clear()
 void GameRecorder::addFrame(uint32 frameNumber, const InputData& input)
 {
 	RMX_ASSERT(!mFrames.empty(), "First frame must be a keyframe");
-	RMX_ASSERT(frameNumber >= mRangeStart, "Invalid frame number");
-	if (frameNumber > mRangeEnd)
-	{
-		// Correct range; this can happen if enabling the game recorder while the game is already running
-		clear();
-		mRangeStart = frameNumber;
-		mRangeEnd = frameNumber;
-	}
 	addFrameInternal(frameNumber, input, Frame::Type::INPUT_ONLY);
 }
 
 void GameRecorder::addKeyFrame(uint32 frameNumber, const InputData& input, const std::vector<uint8>& data)
 {
-	RMX_ASSERT(frameNumber >= mRangeStart && frameNumber <= mRangeEnd, "Invalid frame number");
 	Frame& frame = addFrameInternal(frameNumber, input, Frame::Type::KEYFRAME);
 	frame.mType = Frame::Type::KEYFRAME;
 	frame.mData = data;
@@ -200,6 +191,15 @@ const GameRecorder::Frame* GameRecorder::getFrameInternal(uint32 frameNumber) co
 
 GameRecorder::Frame& GameRecorder::addFrameInternal(uint32 frameNumber, const InputData& input, Frame::Type frameType)
 {
+	// A frame that does not follow on the recorded ones starts the recording over: the recorder was enabled while the game was running, or a game state
+	// of another frame got loaded (a player joining a netplay game). Writing it at "frameNumber - mRangeStart" would be outside of the list.
+	if (!canAddFrame(frameNumber))
+	{
+		clear();
+		mRangeStart = frameNumber;
+		mRangeEnd = frameNumber;
+	}
+
 	Frame& frame = createFrameInternal(frameType, frameNumber);
 	frame.mInput = input;
 
