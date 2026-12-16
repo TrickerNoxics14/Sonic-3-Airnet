@@ -717,7 +717,7 @@ void NetplayManager::setLocalPlayerName(const std::string& name)
 
 	// A friend tells the host right away, the host's lobby message goes out with its next update
 	if (nullptr != mNetplayClient)
-		mNetplayClient->sendLobbyReady(mNetplayClient->isLobbyReady());
+		mNetplayClient->sendLobbyHello();
 }
 
 void NetplayManager::setInputDelaySetting(int setting)

@@ -100,7 +100,6 @@ async function hostAndJoin(host, friends, relayURLforPage, code, { privateLobby 
 }
 
 async function startNormalGame(host, friends) {
-	for (const friend of friends) { await sleep(1500); await friend.key('Return'); }   // READY (first entry)
 	await sleep(3000);
 	host.forgetLogs();
 	await host.key('Return');   // START GAME
@@ -349,7 +348,6 @@ async function sessionN(relay) {
 				const joined = await b.waitLog(/the host proved the code, player slot/, 40000);
 				check('N1b', 'a browser joins the Windows host\'s lobby with the code through the relay (WebSocket to UDP)', joined);
 				await sleep(2500);
-				await b.key('Return');   // READY
 				const loaded = await b.waitLog(/game state loaded, now at frame/, 90000);
 				check('N1c', 'the Windows host starts the level and the browser loads its game state (x64 to wasm32; same game version and co-op mod)', loaded);
 				await sleep(2000);
@@ -380,14 +378,14 @@ async function sessionN(relay) {
 			b.forgetLogs();
 			await b.createLobby();
 			await b.waitLog(/the relay server knows this lobby/, 20000);
-			await withNativeGame({ S3AIR_RELAY: relayAddress, S3AIR_NETPLAY: `joinintro:${code2}:9`, S3AIR_LOBBY_AUTOREADY: '1', S3AIR_PLAYER_NAME: 'Windows', S3AIR_NO_SERVER: '1' }, '_native2', async (native) => {
+			await withNativeGame({ S3AIR_RELAY: relayAddress, S3AIR_NETPLAY: `joinintro:${code2}:9`, S3AIR_PLAYER_NAME: 'Windows', S3AIR_NO_SERVER: '1' }, '_native2', async (native) => {
 				const joined = await b.waitLog(/a friend proved the code and is player 2/, 90000);
 				check('N2a', 'a Windows friend (direct path dead, so through the relay after 8 s) joins the browser host\'s lobby', joined);
 				if (args.includes('--n2-idle')) { await sleep(40000); const hr = parseOnlineLog(await b.onlineLog()); const fr = parseOnlineLog(native.onlineLog()); check('N2i', 'idle in the lobby with a Windows friend for 40 s: no desync in the menu phase', hr.at(-1) && fr.at(-1) && (fr.at(-1).repairs ?? 0) === 0 && hr.at(-1).fps > 50, JSON.stringify([hr.at(-1), fr.at(-1)])); return; }
 				await sleep(3000);
 				await sleep(3000);
 				b.forgetLogs();
-				await b.key('Return');   // host: START GAME (the friend is ready by itself)
+				await b.key('Return');   // host: START GAME 
 				await b.waitLog(/Menu: main menu/, 40000);
 				await sleep(1000);
 				await b.keys(['Up', 'Up', 'Up', 'Return'], 700);
@@ -510,7 +508,6 @@ async function sessionW() {
 					const joined = await b.waitLog(/the host proved the code, player slot 2/, 60000);
 					check('W1b', 'a browser finds the Windows host\'s lobby with QUICK JOIN and joins it', !!joined, joined ?? b.allLogs.filter((l) => /Lobby|Netplay/.test(l)).slice(-5).join(' | '));
 					await sleep(2500);
-					await b.key('Return');		// READY
 					const loaded = await b.waitLog(/game state loaded, now at frame/, 90000);
 					check('W1c', 'the Windows host starts the level and the browser loads its game state', !!loaded);
 					await sleep(2000);
@@ -535,12 +532,12 @@ async function sessionW() {
 				await b.createLobby();
 				await b.waitLog(/the lobby server listed this lobby/, 30000);
 				await waitFor(() => R.entries().filter((e) => e.isPublic && e.code).length >= 1, 20000);
-				await withNativeGame({ S3AIR_RELAY: wsRelay, S3AIR_LOBBY_OPEN: 'quick', S3AIR_LOBBY_AUTOREADY: '1', S3AIR_PLAYER_NAME: 'Windows', S3AIR_NO_SERVER: '1' }, '_nativeW2', async (native) => {
+				await withNativeGame({ S3AIR_RELAY: wsRelay, S3AIR_LOBBY_OPEN: 'quick', S3AIR_PLAYER_NAME: 'Windows', S3AIR_NO_SERVER: '1' }, '_nativeW2', async (native) => {
 					const joined = await b.waitLog(/a friend proved the code and is player 2/, 90000);
 					check('W2a', 'a Windows game finds the browser\'s public lobby with QUICK JOIN (lobby list over the WebSocket) and joins it', !!joined, joined ?? native.mainLog().split('\n').filter((l) => /Lobby|WebSocket|relay|lobby server/i.test(l)).slice(-6).join(' | '));
 					await sleep(6000);
 					b.forgetLogs();
-					await b.key('Return');		// host: START GAME (the Windows friend is ready by itself)
+					await b.key('Return');		// host: START GAME 
 					await b.waitLog(/Menu: main menu/, 40000);
 					await sleep(1000);
 					await b.keys(['Up', 'Up', 'Up', 'Return'], 700);

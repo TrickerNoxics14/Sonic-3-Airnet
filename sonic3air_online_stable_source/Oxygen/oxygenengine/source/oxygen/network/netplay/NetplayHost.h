@@ -52,7 +52,6 @@ public:
 	struct PlayerConnection : public NetConnection
 	{
 		bool mReadyForGame = true;	// False while a client is still receiving the game state of an already running game
-		bool mLobbyReady = false;	// The player pressed Ready in the lobby
 		bool mAuthenticated = false;	// The friend proved that it knows the code (see NetplayAuth.h); until then it is not a player and all its packets are ignored
 		bool mChallengeSent = false;
 		uint32 mHostNonce = 0;
@@ -63,7 +62,7 @@ public:
 		uint32 mClientToken = 0;		// From the join message, see JoinAuthPacket
 		bool mLobbyAnnounced = false;	// The first lobby message was logged
 		float mAuthSeconds = 0.0f;		// Time since the friend proved the code
-		bool mLeaving = false;			// The host sent this friend away (kick, not ready): it gets disconnected a moment later
+		bool mLeaving = false;			// The host sent this friend away (kick): it gets disconnected a moment later
 		float mLeaveTimer = 0.0f;
 		std::string mName = NetplayLobby::DEFAULT_NAME;		// Cleaned up by the host, see NetplayLobby::sanitizeName
 		NetplayLobby::PingTracker mPing;
@@ -128,12 +127,11 @@ public:
 		std::string mText;
 	};
 
-	// Lobby: players gather (and press Ready) before the host starts the game
-	void getLobbySlots(uint8 outStates[MAX_PLAYERS]) const;		// 0 = empty, 1 = host, 2 = joined, 3 = ready
+	// Lobby: players gather before the host starts the game
+	void getLobbySlots(uint8 outStates[MAX_PLAYERS]) const;		// 0 = empty, 1 = host, 2 = joined
 	int getConnectedClientCount() const;
 	inline int getMaxPlayers() const  { return mMaxClients + 1; }		// Including the host (2 to 4); a lobby that is full refuses further friends
 	inline void setMaxPlayers(int total)  { mMaxClients = std::max(1, std::min(MAX_PLAYERS, total)) - 1; }
-	bool areAllClientsReady() const;							// At least one client, and every connected client is ready
 	void setLobbyHostStarting(bool starting);
 
 	// Character choice (see NetplayLobbyLogic.h): the host decides. A friend asks with its lobby message, the host checks the request, and the lobby state shows everybody's pick.
@@ -163,14 +161,6 @@ public:
 	inline int getInputDelaySetting() const  { return mDelaySetting; }
 	inline int getEffectiveInputDelay() const  { return mEffectiveDelay; }
 
-	// Ready check: the host wants to start, friends who are not ready get a prompt and a time limit; whoever is not ready when it runs out is left out
-	void beginReadyCheck();
-	void finishReadyCheckNow();							// The host does not wait any longer
-	inline bool isReadyCheckActive() const  { return mReadyCheckActive; }
-	int getReadyCheckSecondsLeft() const;
-	bool takeReadyCheckFinished();						// True once after a ready check ended: the host can leave the lobby to pick the game
-
-private:
 	uint8 getPlayerMask(bool includeNotReady) const;
 	void sendPunchthroughPacket(ConnectingPlayer& player);
 	void handleJoinAuth(PlayerConnection& connection, const JoinAuthPacket& packet);
@@ -187,7 +177,6 @@ private:
 	void handleCharacterRequest(PlayerConnection& connection, uint16 requested);
 	void revalidateCharacters();
 	void addChatLine(int slot, const std::string& text);
-	void finishReadyCheck(bool timedOut);
 	void abortJoinTransfer();
 
 private:
@@ -212,7 +201,6 @@ private:
 	float mLobbyBroadcastTimer = 0.0f;
 	uint32 mLobbyLastSignature = 0xffffffff;
 	bool mLobbyHostStarting = false;
-	bool mLobbyWasAllReady = false;
 	std::string mLobbyLastKey;
 	std::deque<ChatLine> mChatLog;
 	NetplayLobby::SlotReservations mReservations;
@@ -235,10 +223,6 @@ private:
 	uint16 mDelayLogRaw[MAX_PLAYERS] = { 0 };
 	uint16 mDelayLogUsed[MAX_PLAYERS] = { 0 };
 
-	// Ready check
-	bool mReadyCheckActive = false;
-	bool mReadyCheckFinished = false;
-	float mReadyCheckRemaining = 0.0f;
 	std::deque<InputFrame> mInputHistory;
 
 	uint32 mInputChecksum = 0;

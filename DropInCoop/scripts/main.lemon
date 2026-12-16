@@ -11,7 +11,9 @@ include hurt2
 include coop2
 include boss2
 include teamwork
+include lives
 include party
+include tailsactor
 include charpick
 include party_platforms
 
@@ -53,6 +55,8 @@ function void DropIn.join()
 	ring_counter.player2 = 0
 	player2.score = 0
 	unused.extra_lives_granted.player2 = 0
+	if (dropin.lives2 == 0 && !DropIn.isOut(1))
+		dropin.lives2 = 3
 
 	// If Tails is currently off-screen, fly him in next to player 1; otherwise just hand over control
 	if ((u8[DropIn.P2 + 0x04] & render_flag.VISIBLE) == 0)
@@ -109,6 +113,10 @@ constant u16 DropIn.FLYIN_STALL_FRAMES = 300
 //# address-hook(0x0139cc)
 function void Character.TailsAI.Update()
 {
+	if (dropin.party_updating != 0)
+		return		// a second Tails played by a person: no computer help, and nothing of player 1's is touched
+	if (A0 == DropIn.P2 && dropin.joined && DropIn.ownLives() && u8[DropIn.P1 + 5] >= base_state.DIED)
+		return		// player 1's death is player 1's: the computer help must not take Tails away from the person playing
 	if (A0 == DropIn.P2 && DropIn.isActiveContext())
 	{
 		// A fresh game starts at the very beginning of Angel Island 1: forget any previous join
@@ -280,6 +288,10 @@ function void Init()
 	dropin.pick_forced_main = false
 	dropin.p2_dead = 0
 	dropin.p2_converted_slot = 0
+	dropin.lives2 = 0
+	dropin.out_mask = 0
+	dropin.down1 = 0
+	dropin.down2 = 0
 }
 
 

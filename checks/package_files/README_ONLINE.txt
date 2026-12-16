@@ -75,7 +75,7 @@ Main menu -> ONLINE. The first screen offers:
 
 In the lobby the code is shown at the top right (OPTIONS > COPY CODE puts it
 on the clipboard). The players are listed on the right with their character,
-ping and READY state, the chat below them. Friends press READY, the host
+ping, the chat below them. Joining is all a friend has to do: the host
 presses START GAME and picks Normal Game (or Act Select) and a save as usual;
 everybody joins as soon as the game starts.
 Back keeps the lobby open, LEAVE LOBBY closes it. The first time you host,
@@ -146,10 +146,8 @@ across both.
               characters). One message per 1.2 seconds per player.
   KICK        (Host, in OPTIONS) Removes a friend, who cannot come back for
               a minute. This is a short block, not a ban.
-  START       If somebody is not ready when the host presses START GAME,
-              they get a prompt and 20 seconds. Then the game starts without
-              them (or at once if the host presses START GAME again); they can
-              press RETRY to join the running game.
+  START       START GAME starts at once with everybody who is in the lobby.
+              There is nothing for the friends to press.
   RECONNECT   A friend whose connection breaks, in the lobby or in the game,
               returns to the same player slot by itself. The host keeps the
               slot for a minute.
@@ -183,20 +181,16 @@ roles apply: the host plays what the game menu says (Sonic with Tails), player
 2 is Tails, player 3 is Knuckles and player 4 is a second Sonic (or the
 extra-slot character set in the mod's "Player 3/4 Extra Character Slot").
 
-  Host (player 1)   GAME MENU (the default: what the save slot / game menu
-                    says), SONIC or KNUCKLES, each with Tails as the game's
-                    second character. Tails alone is not offered for the host,
-                    because the game would then have no body for player 2. For
-                    an extra-slot character, pick it in the game's own menu
-                    (if that mod supports it) and choose GAME MENU.
+  Everybody picks SONIC, TAILS or KNUCKLES, and several players may pick the
+  same one.
+  Host (player 1)   also GAME MENU (the default: what the save slot / game
+                    menu says). For an extra-slot character, pick it in the
+                    game's own menu (if that mod supports it) and choose GAME
+                    MENU.
   Player 2          TAILS (default), SONIC, KNUCKLES or an extra character.
-                    For anything but Tails, the Tails body becomes the picked
-                    character once player 2 has joined and normal gameplay is
-                    running (not during the Angel Island 1 intro or a
-                    cutscene); until then player 2 plays Tails.
-  Players 3 and 4   KNUCKLES or SONIC (the classic roles) or an extra
-                    character. Tails exists once in the game, so only player 2
-                    can be Tails. Two players may pick the same character.
+                    Another character than the game's own Tails appears once
+                    player 2 has joined and normal gameplay is running.
+  Players 3 and 4   KNUCKLES, SONIC, TAILS or an extra character.
 
 EXTRA CHARACTERS
   With the extra-slot character mods installed (Extra Slots Unlimited and the
@@ -357,17 +351,18 @@ Mods > Drop-In Co-op > Teamwork (on by default).
                partner must be alive and on ordinary flat ground. Not during
                bosses or scripted controls; 5-second cooldown. Rings, score
                and lives are kept. Map Y in the controller settings.
-  CHECKPOINTS  Either player can activate the shared starpost. A starpost on
-               ordinary flat ground also lets a dead player respawn there
-               while the partner keeps playing (outside bosses). Sonic loses
-               one life unless infinite lives is on; the dead player's rings
-               reset. Without a safe checkpoint, in bosses, on the last life or
-               after time over, the game's normal rules apply.
+  CHECKPOINTS  Any player can activate the shared starpost.
   BOSS REGROUP When a boss starts, an off-screen Tails is brought to Sonic if
                Sonic is on safe ground.
-  CARRY        While Tails flies, Sonic holds Up beneath him to be grabbed.
-               Either player presses X to let go. Flight stamina still
-               applies. Map X in the controller settings.
+  CARRY        While Tails flies, the host holds Up beneath them to be grabbed.
+               Jump to let go. Flight stamina still applies.
+
+  DEATH AND LIVES
+               Everybody has their own lives. A player who dies comes back after
+               a moment, at the team's starpost or else beside a teammate, and
+               nobody else is interrupted. Whoever spends the last life watches
+               until the next act. The level starts again only when nobody is
+               left.
 
   Every player has their own rings and score; getting hit only costs your own
   rings. Everybody can open monitors.

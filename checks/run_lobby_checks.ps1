@@ -235,7 +235,7 @@ try
 		Add-Result 'P1b' 'The list shows the lobby with its name, host name and player count' ($null -ne $entry -and $entry.name -eq 'Check Lobby' -and $entry.host -eq 'Hosty' -and $entry.players -eq 1 -and $entry.max -eq 4 -and $entry.code -eq $code) ($(if ($entry) { "name=" + $entry.name + " host=" + $entry.host + " players=" + $entry.players + "/" + $entry.max } else { 'nothing listed' }))
 		[void](Save-Shot $hostProcess 'P1-host-lobby')
 
-		$friendProcess = Start-GameProcess ($common + @{ 'S3AIR_LOBBY_OPEN' = 'quick'; 'S3AIR_LOGNAME' = '_pfriend'; 'S3AIR_PLAYER_NAME' = 'Friendy'; 'S3AIR_LOBBY_AUTOREADY' = '1'; 'S3AIR_NETPLAY_TEST_INPUT' = '0x1'; 'S3AIR_NETPLAY_TEST_TOGGLE' = '1' })
+		$friendProcess = Start-GameProcess ($common + @{ 'S3AIR_LOBBY_OPEN' = 'quick'; 'S3AIR_LOGNAME' = '_pfriend'; 'S3AIR_PLAYER_NAME' = 'Friendy'; 'S3AIR_NETPLAY_TEST_INPUT' = '0x1'; 'S3AIR_NETPLAY_TEST_TOGGLE' = '1' })
 		$picked = Wait-Until { (Get-NetLog '_pfriend') -match 'quick join picks the lobby "Check Lobby"' } 120
 		Add-Result 'P1c' 'QUICK JOIN picks the lobby from the list and the lobby server looks it up' ($picked -and ((Get-NetLog '_pfriend') -match 'the lobby server found the lobby, joining it')) ""
 		$inLobby = Wait-Until { (Get-NetLog '_phost') -match 'a friend proved the code' } 90

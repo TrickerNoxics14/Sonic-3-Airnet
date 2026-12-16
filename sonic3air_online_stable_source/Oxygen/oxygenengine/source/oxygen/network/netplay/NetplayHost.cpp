@@ -989,7 +989,7 @@ void NetplayHost::getLobbySlots(uint8 outStates[MAX_PLAYERS]) const
 		if (nullptr == connection || !connection->isActive())
 			continue;
 		if (connection->mPlayerIndex >= 1 && connection->mPlayerIndex < MAX_PLAYERS)
-			outStates[connection->mPlayerIndex] = connection->mLobbyReady ? 3 : 2;
+			outStates[connection->mPlayerIndex] = 2;
 	}
 }
 
@@ -997,20 +997,6 @@ int NetplayHost::getConnectedClientCount() const
 {
 	int count = 0;
 	return getAuthenticatedCount();
-}
-
-bool NetplayHost::areAllClientsReady() const
-{
-	int count = 0;
-	for (const PlayerConnection* connection : mPlayerConnections)
-	{
-		if (nullptr == connection || !connection->isActive())
-			continue;
-		if (!connection->mLobbyReady)
-			return false;
-		++count;
-	}
-	return count > 0;
 }
 
 void NetplayHost::setLobbyHostStarting(bool starting)
@@ -1033,11 +1019,10 @@ void NetplayHost::updateLobby(float deltaSeconds)
 		revalidateCharacters();
 
 	// What a friend sees (without the ping, which changes all the time): only a change in here is sent right away
-	const int readySeconds = getReadyCheckSecondsLeft();
 	std::string key = mLobbyHostStarting ? "S" : "-";
 	for (int k = 0; k < MAX_PLAYERS; ++k)
 		key += std::to_string((int)states[k]) + "|" + getPlayerName(k) + "|";
-	key += std::to_string(mDelaySetting) + "|" + std::to_string(mEffectiveDelay) + "|" + std::to_string(readySeconds);
+	key += std::to_string(mDelaySetting) + "|" + std::to_string(mEffectiveDelay);
 	uint8 noticeMask = 0;
 	for (int k = 0; k < MAX_PLAYERS; ++k)
 	{
@@ -1045,23 +1030,6 @@ void NetplayHost::updateLobby(float deltaSeconds)
 		noticeMask |= (uint8)((hasCharacterNotice(k) ? 1 : 0) << k);
 	}
 	key += std::string("|n") + std::to_string((int)noticeMask) + (mPicksLocked ? "L" : "-");
-
-	const bool allReady = areAllClientsReady();
-	if (allReady != mLobbyWasAllReady)
-	{
-		mLobbyWasAllReady = allReady;
-		RMX_LOG_INFO("Netplay host: lobby: " << (allReady ? "all players are ready" : "not everybody is ready"));
-	}
-
-	// A ready check ends when everybody is ready, or when its time ran out
-	if (mReadyCheckActive)
-	{
-		mReadyCheckRemaining -= deltaSeconds;
-		if (allReady)
-			finishReadyCheck(false);
-		else if (mReadyCheckRemaining <= 0.0f)
-			finishReadyCheck(true);
-	}
 
 	// Repeated once per second while the lobby is open (a lost packet must not leave a friend with an old picture); once the game runs, only changes are sent
 	mLobbyBroadcastTimer += deltaSeconds;
@@ -1087,7 +1055,6 @@ void NetplayHost::updateLobby(float deltaSeconds)
 		packet.mHostStarting = mLobbyHostStarting ? 1 : 0;
 		packet.mDelaySetting = (mDelaySetting < 0) ? 0xff : (uint8)mDelaySetting;
 		packet.mEffectiveDelay = (uint8)mEffectiveDelay;
-		packet.mReadyCheckSeconds = (uint8)readySeconds;
 		for (int k = 0; k < MAX_PLAYERS; ++k)
 			packet.mCharacters[k] = getCharacterOfSlot(k);
 		packet.mCharacterNotice = noticeMask;
@@ -1405,7 +1372,6 @@ void NetplayHost::sendLeave(PlayerConnection& connection, NetplayLobby::LeaveRea
 	connection.sendPacket(packet, NetConnection::SendFlags::NONE);
 	connection.mLeaving = true;
 	connection.mLeaveTimer = 0.0f;
-	connection.mLobbyReady = false;
 }
 
 void NetplayHost::addChatLine(int slot, const std::string& text)
@@ -1433,64 +1399,6 @@ void NetplayHost::sendHostChat(int quickMessage, const std::string& freeText)
 		addChatLine(0, text);
 }
 
-void NetplayHost::beginReadyCheck()
-{
-	if (mReadyCheckActive || areAllClientsReady() || getAuthenticatedCount() == 0)
-		return;
-	float seconds = NetplayLobby::READY_CHECK_SECONDS;
-	if (const char* testSeconds = TestHooks::getEnv("S3AIR_LOBBY_READY_TIMEOUT"))
-		seconds = std::max(1.0f, (float)atof(testSeconds));
-	mReadyCheckActive = true;
-	mReadyCheckFinished = false;
-	mReadyCheckRemaining = seconds;
-	mLobbyLastKey.clear();
-	RMX_LOG_INFO("Netplay host: ready check started, " << (int)seconds << " seconds");
-}
-
-void NetplayHost::finishReadyCheckNow()
-{
-	if (mReadyCheckActive)
-		finishReadyCheck(true);
-}
-
-void NetplayHost::finishReadyCheck(bool timedOut)
-{
-	mReadyCheckActive = false;
-	int leftOut = 0;
-	if (timedOut)
-	{
-		// The game starts without the players who are not ready (they can join the running game with the code)
-		for (PlayerConnection* connection : mPlayerConnections)
-		{
-			if (nullptr != connection && connection->isActive() && !connection->mLobbyReady)
-			{
-				RMX_LOG_INFO("Netplay host: player " << (int)(connection->mPlayerIndex + 1) << " (" << connection->mName << ") was not ready and is left out");
-				sendLeave(*connection, NetplayLobby::LeaveReason::NOT_READY);
-				++leftOut;
-			}
-		}
-		RMX_LOG_INFO("Netplay host: ready check timed out, starting without " << leftOut << " player(s)");
-	}
-	else
-	{
-		RMX_LOG_INFO("Netplay host: ready check passed, everybody is ready");
-	}
-	mReadyCheckFinished = true;
-	mLobbyLastKey.clear();
-}
-
-int NetplayHost::getReadyCheckSecondsLeft() const
-{
-	return mReadyCheckActive ? std::max(1, (int)std::ceil(mReadyCheckRemaining)) : 0;
-}
-
-bool NetplayHost::takeReadyCheckFinished()
-{
-	const bool finished = mReadyCheckFinished;
-	mReadyCheckFinished = false;
-	return finished;
-}
-
 bool NetplayHost::onReceivedPacket(ReceivedPacketEvaluation& evaluation)
 {
 	// Nobody gets any further than the handshake before proving that they know the code
@@ -1507,9 +1415,9 @@ bool NetplayHost::onReceivedPacket(ReceivedPacketEvaluation& evaluation)
 
 	switch (evaluation.mPacketType)
 	{
-		case LobbyReadyPacket::PACKET_TYPE:
+		case LobbyHelloPacket::PACKET_TYPE:
 		{
-			LobbyReadyPacket packet;
+			LobbyHelloPacket packet;
 			if (!evaluation.readPacket(packet))
 				return false;
 			PlayerConnection& connection = static_cast<PlayerConnection&>(evaluation.mConnection);
@@ -1521,12 +1429,10 @@ bool NetplayHost::onReceivedPacket(ReceivedPacketEvaluation& evaluation)
 				connection.mName = name;
 			}
 			handleCharacterRequest(connection, packet.mCharacter);
-			const bool wasReady = connection.mLobbyReady;
-			connection.mLobbyReady = (packet.mReady != 0);
-			if (connection.mLobbyReady != wasReady || !connection.mLobbyAnnounced)
+			if (!connection.mLobbyAnnounced)
 			{
 				connection.mLobbyAnnounced = true;
-				RMX_LOG_INFO("Netplay host: lobby: player " << (int)(connection.mPlayerIndex + 1) << (connection.mLobbyReady ? " is ready" : " is not ready"));
+				RMX_LOG_INFO("Netplay host: lobby: player " << (int)(connection.mPlayerIndex + 1) << " is in");
 			}
 			return true;
 		}

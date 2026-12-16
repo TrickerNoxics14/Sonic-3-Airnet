@@ -1121,3 +1121,32 @@ Nothing committed, pushed or published. The live web page and release v1.3.5 sti
 - Before publishing on the merged tree: core 303/303, relay 80/80, web_net A,K,O,L,S,X,N,W,WM --native 89/89, zip and web build scanned.
 - release.ps1 failed at gh release create (quotation marks in the notes); release created by hand with --notes-file; script fixed (local commit, not pushed yet: a push restarts the Render relay).
 - Open: B2 resync at level start on the jitter line; T6 "Waiting for Player" banner while the browser loads; F19 (player 1 death before a checkpoint) and F20 not listed in run_checks yet; co-op mod setting values are part of compatibility. Next: independent characters, including Tails for player 1.
+
+## Independent characters, stage 1a: player 1 can pick Tails - 2026-12-16 (local only, not committed)
+
+- Owner: every player plays their own character; with 3 or 4 players everyone gets their own screen. Design: docs/INDEPENDENT_CHARACTERS_DESIGN.md (stages 1a, 1b, 2, 3, 4). Plan for 1a: docs/superpowers/plans/2026-12-16-independent-characters-stage1a.md.
+- Lobby rules: host choices are game menu, Sonic, Tails, Knuckles; while the host is Tails, player 2 cannot be (one set of tails and sprite memory until 1b). The unused "seat swap" code and JoinAuthPacket::mFeatures are removed.
+- Mod (charpick.lemon): host Tails = "Tails alone", and the mod puts player 2's body in the empty second slot (after level start and after a restart); getSecondCharacter reports it; Tails.UpdateCarrySonic ignores Tails trying to carry themself.
+- Check K5 (new): failed first (game still started Sonic and Tails), now 5/5 including a level restart. CharPickHarness learned the Tails steps.
+- Seen while testing, not changed: the friend has no view of its own in the opening stretch of AIZ1 until player 1 walks on (also with a Knuckles host); a save slot or menu choice of Sonic alone / Knuckles alone still leaves player 2 without a body.
+- The test games use the owner's settings.json, where Ghost Sync is on: they show strangers' ghosts from the public server (the blue Sonics in K5 pictures) and send their own position.
+- Verified: core tests 0 failures; online stages K (all five scenarios), I, N 42/42; local F, P 69/71, where A3/A5 only say that the last release zip is older than the new exe and mod (repackage before any release).
+
+## Independent characters, stage 1b: two Tails - 2026-12-16 (local only, not committed)
+
+- Lobby: players 1 and 2 may both be Tails (players 3/4 not yet). The host-pick plumbing added in 1a is gone again.
+- Mod: the second Tails is a mod-run body like Sonic/Knuckles player 2; the game's shared Tails values are set aside for its turn, its tails are a private copy at 0x8fe280 drawn directly. It cannot carry player 1 Tails.
+- Bug fixed on the way (older than 1a): a mod-run player 2 that died took one of player 1's lives (and could end the game). teamwork.lemon CheckDiedStateEnd now leaves it to p2ActorUpdate. Logged in .claude/bug-patterns.md.
+- K3, K5, K6 18/18 (K3d/K5d/K6d death, K6f flight); K3 and K6 failed first.
+- Also after 1b: K1,K2,K4,I,N 33/33; local F,P 69/71 (A3/A5 = old release zip); web build + web_net N --native 17/17.
+
+## No Ready step, death and lives, Tails for everybody - 2026-12-16 (local only, not committed)
+
+- Ready removed entirely (button, ready check, left-out flow, wire fields; lobby protocol 5). A friend who joined counts; START GAME starts at once.
+- Death and lives (online, DropInCoop/scripts/lives.lemon): own lives per player, comes back at the starpost or beside a teammate, nobody interrupted; no lives left = watch until next act/restart; level restarts only when nobody is left. Not tested: players 3/4 dying, the next-act return, checkpoint return online.
+- Tails for every player (DropIn tailsactor.lemon): private tails per player at 0x8fe280+; a further Tails can carry player 1 Tails (hanging picture from Tails' own animation table). Players 3/4 carrying not tested.
+- Checks: K6 10/10 (flight, carry, lives), L/L2 and N passed on the final code.
+- Runner note: a session that dies mid-run leaves .run-recovery.json; the next run_checks restores config and mod list from it.
+- Final run on this code: core tests 0 failures; online L/L2, N (on an unchanged C++ build) and K, I, R 61/62; local F,P 69/71 (A3/A5 = old release zip); web build + web_net 89/89.
+- OPEN, intermittent: R12 failed once (friend rejoining a running game froze right after "game state loaded"; host dropped it 31 s later; no error logged). Then passed 6/6. Cause unknown; not reproduced.
+- K5e once reported "started: False": the test's 120 s wait was 10 s short of the autostart; wait is now 240 s.

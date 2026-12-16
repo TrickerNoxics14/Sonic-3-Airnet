@@ -74,9 +74,8 @@ try {
 	await b.choose('OPTIONS', { screen: 'JOINED' });
 	await shot(b, 'options_friend');
 	await b.key('Escape');
-	await b.choose('READY', { screen: 'JOINED' });
 	await sleep(1500);
 	await a.key('Escape');
-	await shot(a, 'room_host_ready');
+	await shot(a, 'room_host_after');
 	console.log(`pictures in ${out}`);
 } finally { await h.close(); await relay.stop(); }

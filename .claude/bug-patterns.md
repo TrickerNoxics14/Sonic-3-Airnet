@@ -892,3 +892,10 @@ stored searches to catch new copies early. Keep entries short; edit freely.
 - Search: `grep -n -- '--notes \|--body \|-m $' checks/*.ps1`
 - Siblings: checks/publish_pages.ps1 commit message not a bug (already passed as a file (-F))
 - Guard: free text goes to native tools as a file (--notes-file)
+
+## 2026-12-16 · slot-assumed-player-one · lemon
+- Seed: DropInCoop/scripts/teamwork.lemon CheckDiedStateEnd — death of a mod-run player 2 body took a life from player 1
+- Broken assumption: the game treats any non-Tails (or main-character-Tails) body at 0xffffb04a as if it were player 1
+- Search: `grep -rn 'isMainCharacter(CHARACTER_TAILS)\|char.character == CHARACTER_TAILS' sonic3air_online_stable_source/Oxygen/sonic3air/scripts/maingame`
+- Siblings: converted Sonic/Knuckles/extra player 2 (K3d) fixed · second Tails next to a Tails host (K6d) fixed · players 3 and 4 not a bug (CheckDiedStateEnd already returns for them)
+- Guard: run_checks K3d, K5d, K6d

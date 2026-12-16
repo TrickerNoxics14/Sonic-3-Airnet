@@ -164,9 +164,10 @@ function bool DropIn.joinParty(u8 index)
 		char.spindash = 0
 		char.spindash_charge = 0
 		char.hitbox_extends.x = char.hitbox.x.UPRIGHT
-		char.hitbox_extends.y = char.hitbox.y.UPRIGHT
+		char.hitbox_extends.y = DropIn.uprightRadius()
 		char.hitbox.default.x = char.hitbox.x.UPRIGHT
-		char.hitbox.default.y = char.hitbox.y.UPRIGHT
+		char.hitbox.default.y = DropIn.uprightRadius()
+		DropIn.resetActorTails(index)
 		char.bonus_effect = 0
 		char.protection_flag = 0
 		char.invuln.countdown = 60
@@ -215,6 +216,7 @@ function void DropIn.updateParty()
 	if (global.game_mode != 0x0c || competition_mode.active != 0)
 		return
 	DropIn.updatePlayer2Pick()		// online: player 2 becomes the character that it picked in the lobby (charpick.lemon)
+	DropIn.updateLives()
 	for (u8 index = 2; index < 4; ++index)
 	{
 		u32 player = DropIn.partyPlayer(index)
@@ -284,12 +286,16 @@ function void DropIn.updateParty()
 function void DropIn.partyRespawn(u8 index, bool died)
 {
 	u32 player = DropIn.partyPlayer(index)
-	if (player == 0 || !DropIn.safeAnchor(DropIn.P1))
+	// Beside player 1, or (online) beside whoever is alive
+	u32 anchor = DropIn.P1
+	if (DropIn.ownLives() && DropIn.aliveTeammate(index) != 0xff)
+		anchor = DropIn.teamPlayer(DropIn.aliveTeammate(index))
+	if (player == 0 || !DropIn.safeAnchor(anchor))
 		return
 	A0 = player
 	char.base_state = base_state.NORMAL
-	char.position.x = u32[DropIn.P1 + 0x10]
-	char.position.y = u32[DropIn.P1 + 0x14]
+	char.position.x = u32[anchor + 0x10]
+	char.position.y = u32[anchor + 0x14]
 	char.velocity.x = 0
 	char.velocity.y = 0
 	char.groundspeed = 0
@@ -299,7 +305,7 @@ function void DropIn.partyRespawn(u8 index, bool died)
 	char.state = char.state.STANDING
 	char.state.former = 0xff
 	char.hitbox_extends.x = char.hitbox.x.UPRIGHT
-	char.hitbox_extends.y = char.hitbox.y.UPRIGHT
+	char.hitbox_extends.y = DropIn.uprightRadius()
 	char.rotation.both = 0
 	char.jumping = 0
 	char.hlock_countdown = 0
@@ -307,7 +313,7 @@ function void DropIn.partyRespawn(u8 index, bool died)
 	char.spindash = 0
 	char.spindash_charge = 0
 	char.object_standing_on = 0
-	char.layer_flags = u16[DropIn.P1 + 0x46]
+	char.layer_flags = u16[anchor + 0x46]
 	char.invuln.countdown = 90
 	char.drown_countdown = 30
 	if (died)
@@ -320,7 +326,9 @@ function void DropIn.partyActorUpdate()
 	u8 index = DropIn.partyIndex(A0)
 	if (index == 0)
 		return
-	if (player1.control_override != 0 || u8[DropIn.P1 + 5] >= base_state.DIED)
+	if (DropIn.isOut(index))
+		return
+	if (player1.control_override != 0 || (u8[DropIn.P1 + 5] >= base_state.DIED && !DropIn.ownLives()))
 	{
 		DrawObject()
 		return
@@ -332,13 +340,22 @@ function void DropIn.partyActorUpdate()
 			dropin.dead3 = deadFrames
 		else
 			dropin.dead4 = deadFrames
-		if (deadFrames >= 120)
+		if (DropIn.ownLives() && deadFrames == DropIn.DOWN_FRAMES && DropIn.takeLife(index))
+		{
+			char.base_state = base_state.INACTIVE
+			return
+		}
+		if (deadFrames >= (DropIn.ownLives() ? DropIn.DOWN_FRAMES : 120))
 			DropIn.partyRespawn(index, true)
 		if (char.base_state >= base_state.DIED)
 		{
+			if (index == 2 ? dropin.tails_carry3 : dropin.tails_carry4)
+				DropIn.dropActorCarry(index)
 			dropin.party_updating = index
 			if (char.character == CHARACTER_KNUCKLES)
 				Character.UpdateDiedState.Knuckles()
+			else if (char.character == CHARACTER_TAILS)
+				Character.UpdateDiedState.Tails()
 			else
 				Character.UpdateDiedState.Sonic()
 			dropin.party_updating = 0
@@ -383,17 +400,29 @@ function void DropIn.partyActorUpdate()
 	dropin.party_updating = index
 	u8 savedExtraSlot = System.getGlobalVariableValueByName("global.xtrachar")
 	System.setGlobalVariableValueByName("global.xtrachar", DropIn.partyExtraSlot(index))
+	bool isTails = (char.character == CHARACTER_TAILS)
+	if (isTails)
+		DropIn.beginActorTails(index, pad)
 	if (char.base_state == base_state.HURT)
 	{
 		if (char.character == CHARACTER_KNUCKLES)
 			Character.UpdateGotHurtState.Knuckles()
+		else if (isTails)
+			Character.UpdateGotHurtState.Tails()
 		else
 			Character.UpdateGotHurtState.Sonic()
 	}
 	else if (char.character == CHARACTER_KNUCKLES)
 		Character.UpdateNormalState.Knuckles()
+	else if (isTails)
+		Character.UpdateNormalState.Tails()
 	else
 		Character.UpdateNormalState.Sonic()
+	if (isTails)
+	{
+		DropIn.updateActorTails(index)
+		DropIn.endActorTails(index)
+	}
 	DropIn.setPartyRings(index, ring_counter)
 	if (index == 2)
 	{
@@ -440,6 +469,8 @@ function bool Standalone.onWriteToSpriteTable(s16 px, s16 py, u16 renderQueue)
 		u8 savedSuper = super.active
 		super.active = 0
 		bool drawnByExtraSlot = DropIn.drawPartyExtraCharacter(DropIn.partyExtraSlot(drawIndex), char.character, px, py, renderQueue)
+		if (!drawnByExtraSlot && char.character == CHARACTER_TAILS)
+			DropIn.drawActorTails(drawIndex, px, py, flags, renderQueue - 1)
 		if (!drawnByExtraSlot)
 			Standalone.drawCharacterSpriteDirect(char.character, px, py, char.animation.sprite, flags, 0x40 + char.character * 0x20, renderQueue)
 		super.active = savedSuper
@@ -489,6 +520,7 @@ function void InitializeGameCharacters()
 	dropin.party3 = 0
 	dropin.party4 = 0
 	dropin.party_updating = 0
+	DropIn.resetDeaths()
 	base.InitializeGameCharacters()
 }
 

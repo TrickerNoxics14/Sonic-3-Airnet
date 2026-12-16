@@ -95,7 +95,7 @@ struct JoinStateChunkPacket : public highlevel::PacketBase
 };
 
 
-// Lobby (before the game starts): the host tells every client who is in the lobby, who is ready, and what the input delay is
+// Lobby (before the game starts): the host tells every client who is in the lobby and what the input delay is
 struct LobbyStatePacket : public highlevel::PacketBase
 {
 	HIGHLEVEL_PACKET_DEFINE_PACKET_TYPE("LobbyStatePacket");
@@ -103,13 +103,12 @@ struct LobbyStatePacket : public highlevel::PacketBase
 	static const size_t MAX_NAME_BYTES = 16;
 
 	uint8 mYourSlot = 0;				// The slot (1 to 3) of the client who receives this packet
-	uint8 mSlotState[4] = { 0 };		// Per slot: 0 = empty, 1 = host, 2 = joined, 3 = ready
+	uint8 mSlotState[4] = { 0 };		// Per slot: 0 = empty, 1 = host, 2 = joined
 	uint8 mHostStarting = 0;			// 1 once the host leaves the lobby screen to pick the game
 	std::string mNames[4];				// Player names (already cleaned up by the host)
 	uint16 mPingMs[4] = { 0xffff, 0xffff, 0xffff, 0xffff };		// Round trip time per slot as measured by the host, 0xffff = unknown
 	uint8 mDelaySetting = 0xff;			// Input delay chosen by the host: 0xff = Auto, otherwise the number of frames
 	uint8 mEffectiveDelay = 0;			// The input delay that is in use right now
-	uint8 mReadyCheckSeconds = 0;		// Seconds left of a running ready check (0 = none)
 
 	// Character choice (see NetplayLobby::CHARACTER_*): the pick of each player slot as the host accepted it. This part is optional on the wire
 	// (a message without it leaves the defaults), and the join handshake refuses peers of another NetplayLobby::LOBBY_PROTOCOL anyway.
@@ -129,7 +128,6 @@ struct LobbyStatePacket : public highlevel::PacketBase
 			serializer.serialize(mPingMs[k]);
 		serializer.serialize(mDelaySetting);
 		serializer.serialize(mEffectiveDelay);
-		serializer.serialize(mReadyCheckSeconds);
 
 		if (!serializer.isReading() || serializer.getRemaining() >= 10)
 		{
@@ -142,18 +140,16 @@ struct LobbyStatePacket : public highlevel::PacketBase
 };
 
 
-// Sent from a client to the host: the player pressed Ready (or took it back); also sent every two seconds, together with the player's name
-struct LobbyReadyPacket : public highlevel::PacketBase
+// Sent from a client to the host as soon as it is in the lobby and then every two seconds: the player's name and character (a player in the lobby is ready, there is nothing to press)
+struct LobbyHelloPacket : public highlevel::PacketBase
 {
-	HIGHLEVEL_PACKET_DEFINE_PACKET_TYPE("LobbyReadyPacket");
+	HIGHLEVEL_PACKET_DEFINE_PACKET_TYPE("LobbyHelloPacket");
 
-	uint8 mReady = 0;
 	std::string mName;		// The host cleans it up again, nothing the friend sends is trusted
 	uint16 mCharacter = NetplayLobby::CHARACTER_NONE;		// The character the player wants (NetplayLobby::CHARACTER_*), or CHARACTER_NONE for no request; the host validates it
 
 	virtual void serializeContent(VectorBinarySerializer& serializer, uint8 protocolVersion) override
 	{
-		serializer.serialize(mReady);
 		serializer.serialize(mName, LobbyStatePacket::MAX_NAME_BYTES);
 		if (!serializer.isReading() || serializer.getRemaining() >= 2)
 			serializer.serialize(mCharacter);
@@ -225,7 +221,7 @@ struct LobbyPongPacket : public highlevel::PacketBase
 };
 
 
-// The host sends a friend away (kicked, or not ready when the game started)
+// The host sends a friend away (kicked)
 struct LobbyLeavePacket : public highlevel::PacketBase
 {
 	HIGHLEVEL_PACKET_DEFINE_PACKET_TYPE("LobbyLeavePacket");
@@ -387,7 +383,6 @@ struct JoinAuthPacket : public highlevel::PacketBase
 	uint32 mClientNonce = 0;
 	uint64 mProof = 0;
 	uint8 mPreferredSlot = 0;	// The player slot (1 to 3) this friend had before a connection loss, or 0
-	uint8 mFeatures = 0;		// NetplayLobby::FRIEND_FEATURE_* of this friend (the last byte of the message); 0 = none, also from a version that sends no flags: it is not offered a Tails host
 	uint32 mClientToken = 0;	// Random number chosen once per run of the game: tells the host that it is the same player again (even from another address)
 	uint8 mLobbyProtocol = 0;	// NetplayLobby::LOBBY_PROTOCOL of this friend; 0 = a version without the field (the host refuses it as another version)
 
@@ -401,10 +396,6 @@ struct JoinAuthPacket : public highlevel::PacketBase
 			serializer.serialize(mLobbyProtocol);
 		else
 			mLobbyProtocol = 0;
-		if (!serializer.isReading() || serializer.getRemaining() >= 1)
-			serializer.serialize(mFeatures);
-		else
-			mFeatures = 0;
 	}
 };
 

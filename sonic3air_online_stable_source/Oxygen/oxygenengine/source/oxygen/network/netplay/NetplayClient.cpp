@@ -398,7 +398,7 @@ void NetplayClient::updateConnection(float deltaSeconds)
 
 			case State::CONNECTED:
 			{
-				// While waiting in the lobby the host hears from us every two seconds (a silent connection would be dropped as stale, and a lost "Ready" gets repeated).
+				// While waiting in the lobby the host hears from us every two seconds (a silent connection would be dropped as stale, and a lost name or character gets repeated).
 				//  -> These packets are also how we notice that the host is gone: they would stay unanswered.
 				if (mHostVerified && mHostConnection.getState() == NetConnection::State::CONNECTED)
 				{
@@ -406,7 +406,7 @@ void NetplayClient::updateConnection(float deltaSeconds)
 					if (mHeartbeatTimer >= 2.0f)
 					{
 						mHeartbeatTimer = 0.0f;
-						sendLobbyReady(mLobbyMyReady);
+						sendLobbyHello();
 					}
 				}
 				break;
@@ -619,9 +619,8 @@ void NetplayClient::requestStateRepair(uint32 frameNumber, const char* reason)
 	mHostConnection.sendPacket(request, NetConnection::SendFlags::NONE);
 }
 
-void NetplayClient::sendLobbyReady(bool ready)
+void NetplayClient::sendLobbyHello()
 {
-	mLobbyMyReady = ready;
 	if (mHostConnection.getState() != NetConnection::State::CONNECTED)
 		return;
 	if (mMyCharacter == NetplayLobby::CHARACTER_NONE)
@@ -629,8 +628,7 @@ void NetplayClient::sendLobbyReady(bool ready)
 		// Developer test switch: pick without a key press
 		mMyCharacter = mNetplayManager.getCharacterPickFromEnvironment();
 	}
-	LobbyReadyPacket packet;
-	packet.mReady = ready ? 1 : 0;
+	LobbyHelloPacket packet;
 	packet.mName = mNetplayManager.getLocalPlayerName();
 	packet.mCharacter = mMyCharacter;	// (CHARACTER_NONE = no request, the host keeps the default of the slot)
 	mHostConnection.sendPacket(packet, NetConnection::SendFlags::NONE);
@@ -645,7 +643,7 @@ void NetplayClient::setMyCharacter(uint16 character)
 	mMyCharacter = character;
 	mCharacterRequest.request(character);
 	RMX_LOG_INFO("Netplay client: lobby: asking the host to play as " << NetplayLobby::getCharacterName(character));
-	sendLobbyReady(mLobbyMyReady);
+	sendLobbyHello();
 }
 
 bool NetplayClient::takeCharacterNotice()
@@ -758,9 +756,7 @@ bool NetplayClient::onReceivedPacket(ReceivedPacketEvaluation& evaluation)
 				mLobbyPingLogged = true;
 				RMX_LOG_INFO("Netplay client: lobby: the host measured our ping: " << (int)packet.mPingMs[packet.mYourSlot] << " ms");
 			}
-			if (packet.mReadyCheckSeconds != 0 && mLobbyReadyCheckSeconds == 0)
-				RMX_LOG_INFO("Netplay client: lobby: the host wants to start, ready check running (" << (int)packet.mReadyCheckSeconds << " seconds)");
-			mLobbyReadyCheckSeconds = packet.mReadyCheckSeconds;
+
 			if (detailsChanged)
 				RMX_LOG_INFO("Netplay client: lobby: names " << mLobbyNames[0] << "," << mLobbyNames[1] << "," << mLobbyNames[2] << "," << mLobbyNames[3] << ", input delay " << NetplayLobby::describeInputDelay(getLobbyDelaySetting(), getLobbyEffectiveDelay()));
 			if (changed)
@@ -816,9 +812,8 @@ bool NetplayClient::onReceivedPacket(ReceivedPacketEvaluation& evaluation)
 			LobbyLeavePacket packet;
 			if (!evaluation.readPacket(packet))
 				return false;
-			const bool kicked = (packet.mReason == (uint8)NetplayLobby::LeaveReason::KICKED);
 			mHostConnection.disconnect(NetConnection::DisconnectReason::MANUAL_LOCAL);
-			fail(kicked ? NetplayFailure::Reason::KICKED : NetplayFailure::Reason::LEFT_OUT);
+			fail(NetplayFailure::Reason::KICKED);
 			return true;
 		}
 
@@ -1016,10 +1011,7 @@ void NetplayClient::handleJoinReply(const JoinReplyPacket& packet)
 				mHostConnection.disconnect(NetConnection::DisconnectReason::TIMEOUT);
 				return;
 			}
-			sendLobbyReady(mLobbyMyReady);		// The host learns our name right away
-			// Test hook: press Ready right away
-			if (nullptr != TestHooks::getEnv("S3AIR_LOBBY_AUTOREADY"))
-				sendLobbyReady(true);
+			sendLobbyHello();		// The host learns our name right away
 			return;
 		}
 

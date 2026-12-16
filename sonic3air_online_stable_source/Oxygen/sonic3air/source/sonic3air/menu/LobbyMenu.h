@@ -26,9 +26,9 @@ class MenuBackground;
 //  - join with a code: 6 digits (a lobby of the lobby server) or 13 digits (a long code, which also works without any server of ours, on the same network),
 //  - play on the same network without any server (LAN GAME),
 //  - set the player name, the lobby server and the relay server.
-// In a lobby: player names with their ping and character, ready state, quick chat, and a ready check with a time limit; its OPTIONS screen has the host's input delay
+// In a lobby: player names with their ping and character, quick chat; its OPTIONS screen has the host's input delay
 // setting, kicking a player, the player name and copying the code.
-// When everybody is ready, the host starts the game as usual (Normal Game, Act Select, ...) and the friends follow.
+// Whoever has joined is ready; the host starts the game as usual (Normal Game, Act Select, ...) and the friends follow.
 class LobbyMenu : public GameMenuBase
 {
 public:
@@ -100,7 +100,7 @@ private:
 	void finishFlow(const std::string& message, NetplayFailure::Reason failure);
 	void joinListEntry(int index);
 	void leaveLobby();
-	void startGame(bool force = false);
+	void startGame();
 	void pressStart();
 	void goBack();
 	void goBackOneLevel();
@@ -225,7 +225,7 @@ private:
 	float mHookTypeTimer = 0.0f;
 	bool mHookQuickDone = false;
 	int mLastWarnedSlot = -1;			// The friend the host was last warned about (high ping), for the log
-	float mHostingMessageSeconds = 0.0f;	// A hint that was set while hosting (nobody joined yet, ready check asked) is shown for a few seconds only: it must not hide the warnings and the ready check status for good
+	float mHostingMessageSeconds = 0.0f;	// A hint that was set while hosting (nobody joined yet) is shown for a few seconds only: it must not hide the warnings for good
 	std::string mLastDrawnStatus;		// What the bottom line of the lobby screen showed last (written to the log when it changes, so that the checks see what was really drawn)
 	float mCharacterNoticeSeconds = 0.0f;	// A note that the host changed this player's character is shown for a few seconds
 	std::string mCharacterNoticeText;

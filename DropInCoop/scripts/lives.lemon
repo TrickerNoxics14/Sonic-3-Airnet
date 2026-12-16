@@ -1,0 +1,199 @@
+//# script-feature-level(2)
+
+// Online, every player is a player of their own: lives of their own, a death that disturbs nobody else, and the level only starts again when nobody is left.
+//  - Who dies comes back after a moment at the team's checkpoint, or else beside a teammate.
+//  - Who spent the last life watches (the camera goes with a teammate) until the next act or the next start of the level.
+// Player 1's lives are the game's own counter; the others are kept here (players 3 and 4: "dropin.lives3/4" of party.lemon).
+
+global u8 dropin.lives2
+global u8 dropin.out_mask			// Bit per player: no life left, watching
+global u16 dropin.down1				// Frames players 1 and 2 have been dead
+global u16 dropin.down2
+global u16 dropin.lives_zone
+
+constant u16 DropIn.DOWN_FRAMES = 90		// Dead for this long before coming back
+constant u16 DropIn.DOWN_LIMIT = 240		// After this long a teammate is used even if not standing on safe ground
+
+function bool DropIn.ownLives()
+{
+	return DropIn.net() && competition_mode.active == 0 && !Game.isTimeAttack()
+}
+
+function bool DropIn.infiniteLives()
+{
+	return Game.getSetting(SETTING_INFINITE_LIVES) != 0
+}
+
+function bool DropIn.isOut(u8 index)
+{
+	return (dropin.out_mask & (1 << index)) != 0
+}
+
+function u8 DropIn.livesOf(u8 index)
+{
+	if (index == 0)
+		return lives_counter
+	if (index == 1)
+		return dropin.lives2
+	return index == 2 ? dropin.lives3 : dropin.lives4
+}
+
+function void DropIn.setLives(u8 index, u8 lives)
+{
+	if (index == 0)
+	{
+		lives_counter = lives
+		++hud.dirty.lives
+	}
+	else if (index == 1)
+		dropin.lives2 = lives
+	else if (index == 2)
+		dropin.lives3 = lives
+	else
+		dropin.lives4 = lives
+}
+
+// Another player who is alive, or 0xff
+function u8 DropIn.aliveTeammate(u8 index)
+{
+	for (u8 other = 0; other < 4; ++other)
+	{
+		u32 player = DropIn.teamPlayer(other)
+		if (other != index && player != 0 && u32[player] != 0 && u8[player + 5] < base_state.DIED && !DropIn.isOut(other))
+			return other
+	}
+	return 0xff
+}
+
+// One life less; true if the player has none left and watches from now on
+function bool DropIn.takeLife(u8 index)
+{
+	if (DropIn.infiniteLives())
+		return false
+	u8 lives = DropIn.livesOf(index)
+	if (lives > 0)
+		DropIn.setLives(index, lives - 1)
+	if (lives > 1)
+		return false
+	dropin.out_mask |= u8(1 << index)
+	return true
+}
+
+function bool DropIn.anyLivesLeft()
+{
+	for (u8 index = 0; index < 4; ++index)
+		if ((index < 2 || DropIn.partyPlayer(index) != 0) && DropIn.livesOf(index) > 0)
+			return true
+	return false
+}
+
+// Brings player 1 or 2 back, if there is a place for it now
+function bool DropIn.tryReturn(u8 index, u32 player, u16 waited)
+{
+	if (DropIn.canCheckpointRespawn())
+	{
+		DropIn.placePlayer(player, dropin.team_checkpoint_x, DropIn.alignedPlayerY(player, dropin.team_checkpoint_y, dropin.team_checkpoint_height), dropin.team_checkpoint_layer, dropin.team_checkpoint_sprite)
+		return true
+	}
+	u8 mate = DropIn.aliveTeammate(index)
+	if (mate == 0xff)
+		return false
+	u32 anchor = DropIn.teamPlayer(mate)
+	if (!DropIn.safeAnchor(anchor) && waited < DropIn.DOWN_LIMIT)
+		return false
+	DropIn.placePlayer(player, u16[anchor + 0x10], DropIn.alignedPlayerY(player, u16[anchor + 0x14], u8[anchor + 0x1e]), u16[anchor + 0x46], u16[anchor + 0x0a])
+	return true
+}
+
+// Player 1 or 2 (in A0) is dead and fell off the screen. False: nobody else is left, the game's own death goes ahead (the level starts again, or game over).
+function bool DropIn.handleDeath(u8 index)
+{
+	if (DropIn.aliveTeammate(index) == 0xff)
+	{
+		if (index != 0)
+			return true		// player 1's death (now or in a moment) starts the level again
+		// The game takes one life from player 1 while it restarts: it must not end the game while somebody still has lives
+		if (lives_counter == 0)
+			lives_counter = DropIn.anyLivesLeft() ? 2 : 1
+		dropin.out_mask = 0
+		return false
+	}
+	// Stay just below the screen while waiting
+	char.velocity.x = 0
+	char.velocity.y = 0
+	char.position.y.u16 = camera.position.y.u16 + (global.inv_gravity ? -0x11 : 0x101)
+	u16 down = (index == 0 ? dropin.down1 : dropin.down2) + 1
+	if (down == DropIn.DOWN_FRAMES)
+	{
+		Game.onCharacterDied(index)
+		if (index == 0)
+			ring_counter = 0
+		else
+			ring_counter.player2 = 0
+		if (DropIn.takeLife(index))
+		{
+			char.base_state = base_state.INACTIVE
+			char.spindash_charge = 0		// no restart countdown
+			down = 0
+		}
+	}
+	if (down >= DropIn.DOWN_FRAMES && DropIn.tryReturn(index, A0, down))
+		down = 0
+	if (index == 0)
+		dropin.down1 = down
+	else
+		dropin.down2 = down
+	return true
+}
+
+// A new start of the level: everybody plays again
+function void DropIn.resetDeaths()
+{
+	dropin.out_mask = 0
+	dropin.down1 = 0
+	dropin.down2 = 0
+	if (dropin.joined && dropin.lives2 == 0)
+		dropin.lives2 = 1
+	if (dropin.lives3 == 0)
+		dropin.lives3 = 1
+	if (dropin.lives4 == 0)
+		dropin.lives4 = 1
+}
+
+// Once per frame, after the objects
+function void DropIn.updateLives()
+{
+	if (!DropIn.ownLives())
+		return
+	bool newAct = (dropin.lives_zone != global.zone_act)
+	dropin.lives_zone = global.zone_act
+	// Player 1 is watching and nobody else is left: player 1's death goes ahead after all, which restarts the level (or ends the game)
+	if (DropIn.isOut(0) && DropIn.aliveTeammate(0) == 0xff)
+	{
+		dropin.out_mask &= ~u8(1)
+		u8[DropIn.P1 + 5] = base_state.DIED
+	}
+	for (u8 index = 0; index < 2; ++index)
+	{
+		u32 player = DropIn.teamPlayer(index)
+		u8 mate = DropIn.aliveTeammate(index)
+		if (!DropIn.isOut(index) || player == 0 || mate == 0xff)
+			continue
+		if (newAct)
+		{
+			dropin.out_mask &= ~u8(1 << index)
+			DropIn.setLives(index, 3)
+			DropIn.tryReturn(index, player, DropIn.DOWN_LIMIT)
+			continue
+		}
+		// Watching: the body goes along with a teammate, so that the camera does
+		u32 anchor = DropIn.teamPlayer(mate)
+		u32[player + 0x10] = u32[anchor + 0x10]
+		u32[player + 0x14] = u32[anchor + 0x14]
+		u16[player + 0x46] = u16[anchor + 0x46]
+		if (index == 0)
+			player1.camera_lock = 0
+		else
+			player2.camera_lock = 0
+	}
+}

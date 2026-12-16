@@ -48,7 +48,6 @@ namespace
 		CREATE_LOBBY = 1,
 		JOIN_LOBBY,
 		JOIN_NOW,
-		READY,
 		START_GAME,
 		RETRY,
 		COPY_CODE,
@@ -416,7 +415,6 @@ void LobbyMenu::rebuildEntries()
 			break;
 
 		case Screen::JOINED:
-			mMenuEntries.addEntry("READY", READY);
 			mMenuEntries.addEntry("CHARACTER", CHARACTER);
 			mMenuEntries.addEntry("CHAT", CHAT_QUICK);
 			mMenuEntries.addEntry("OPTIONS", ROOM_OPTIONS);
@@ -911,12 +909,13 @@ void LobbyMenu::leaveLobby()
 	rebuildEntries();
 }
 
-void LobbyMenu::startGame(bool force)
+void LobbyMenu::startGame()
 {
 	// The host picks the game as usual; everybody in the lobby follows as soon as it starts
 	NetplayHost* host = netplay().getNetplayHost();
-	if (nullptr == host || (!force && !host->areAllClientsReady()))
+	if (nullptr == host || host->getConnectedClientCount() == 0)
 		return;
+	RMX_LOG_INFO("Lobby: START GAME with " << host->getConnectedClientCount() << " friend(s) in");
 	host->setLobbyHostStarting(true);
 
 	// Developer test switch (only with the test hooks enabled): the host starts a level by itself, as if it had picked it in Act Select, so that a check can play
@@ -939,30 +938,16 @@ void LobbyMenu::pressStart()
 	if (nullptr == host)
 		return;
 
-	if (host->areAllClientsReady())
-	{
-		playMenuSound(0x63);
-		startGame();
-	}
-	else if (host->getConnectedClientCount() == 0)
+	if (host->getConnectedClientCount() == 0)
 	{
 		playMenuSound(0xad);
 		mMessage = "Nobody has joined yet.";
 		mHostingMessageSeconds = HOSTING_MESSAGE_SECONDS;
 	}
-	else if (!host->isReadyCheckActive())
-	{
-		// Not everybody is ready: the ones who are not get a prompt and a time limit, then the game starts without them
-		playMenuSound(0x63);
-		host->beginReadyCheck();
-		mMessage = "Asked everybody to get ready.\nPress START GAME again to start now without waiting.";
-		mHostingMessageSeconds = HOSTING_MESSAGE_SECONDS;
-	}
 	else
 	{
-		// The host does not want to wait any longer
 		playMenuSound(0x63);
-		host->finishReadyCheckNow();
+		startGame();
 	}
 }
 
@@ -1183,8 +1168,6 @@ void LobbyMenu::updateEntryTexts()
 		if (GameMenuEntry* entry = mMenuEntries.getEntryByData(EDIT_NAME))
 			entry->mText = "NAME: " + manager.getLocalPlayerName();
 	}
-	if (GameMenuEntry* entry = mMenuEntries.getEntryByData(READY))
-		entry->mText = (nullptr != client && client->isLobbyReady()) ? "NOT READY" : "READY";
 }
 
 // The selected entry as the automated checks name it: its text up to the ':' ("CHARACTER: SONIC" is "CHARACTER"), "ROW <lobby name>" for a row of the list,
@@ -1594,11 +1577,7 @@ void LobbyMenu::update(float timeElapsed)
 			refreshList(false);		// (the regular refresh: not a request of the player, see LobbyDirectory::requestList)
 	}
 
-	// A ready check that ended: the host goes on to pick the game, without the players who were left out
-	if (mState == State::SHOW && isRoomScreen() && nullptr != manager.getNetplayHost() && manager.getNetplayHost()->takeReadyCheckFinished())
-		startGame(true);
-
-	// A hint of the host ("Nobody has joined yet", "Asked everybody to get ready") goes away after a few seconds, so that the ready check countdown, the relay and
+	// A hint of the host ("Nobody has joined yet") goes away after a few seconds, so that the relay and
 	// high ping warnings and the status line below can show (they are not drawn while a message is set)
 	if (isRoomScreen() && mHostingMessageSeconds > 0.0f)
 	{
@@ -1836,14 +1815,6 @@ void LobbyMenu::update(float timeElapsed)
 					case RETRY:
 						playMenuSound(0x63);
 						retry();
-						break;
-
-					case READY:
-						if (nullptr != manager.getNetplayClient())
-						{
-							playMenuSound(0x63);
-							manager.getNetplayClient()->sendLobbyReady(!manager.getNetplayClient()->isLobbyReady());
-						}
 						break;
 
 					case START_GAME:
@@ -2278,7 +2249,7 @@ bool LobbyMenu::isEntryEnabled(uint32 data) const
 	switch (data)
 	{
 		case START_GAME:
-			return (nullptr != manager.getNetplayHost() && manager.getNetplayHost()->areAllClientsReady());
+			return (nullptr != manager.getNetplayHost() && manager.getNetplayHost()->getConnectedClientCount() > 0);
 		case KICK:
 			return (mKickSlot != 0);
 		case PUBLIC_LOBBIES:
@@ -2868,7 +2839,7 @@ void LobbyMenu::renderRoom(Drawer& drawer, int anchorX, float alpha)
 		else if (nullptr != client)
 		{
 			const bool inLobby = client->hasLobbyState();
-			line = inLobby ? (client->isLobbyHostStarting() ? "The host is picking a game..." : "Press READY when you are set.") : "Connecting to the lobby...";
+			line = inLobby ? (client->isLobbyHostStarting() ? "The host is picking a game..." : "You are in. The host starts the game.") : "Connecting to the lobby...";
 			color = inLobby ? white : orange;
 			if (client->isRejoiningLobby())
 			{
@@ -2992,11 +2963,6 @@ void LobbyMenu::renderRoom(Drawer& drawer, int anchorX, float alpha)
 				{
 					drawer.printText(global::mOxyfontSmall, Recti(textX, cardY + 29, 0, 10), "HOST", 4, white);
 				}
-				else
-				{
-					const bool ready = (states[slot] == 3);
-					drawer.printText(global::mOxyfontSmall, Recti(textX, cardY + 29, 0, 10), ready ? "READY" : "NOT READY", 4, ready ? green : orange);
-				}
 			}
 
 			// The chat, below the players
@@ -3038,29 +3004,16 @@ void LobbyMenu::renderRoom(Drawer& drawer, int anchorX, float alpha)
 		drawnStatus = "character notice";
 		drawer.printText(global::mOxyfontSmall, Recti(anchorX, bottomY, 0, 10), shorten(mCharacterNoticeText, 70), 5, orange);
 	}
-	else if (nullptr != client && client->getLobbyReadyCheckSeconds() > 0 && !client->isLobbyReady())
-	{
-		drawnStatus = "friend ready prompt";
-		// The host wants to start: whoever is not ready is asked to be
-		const bool blink = (std::fmod(FTX::getTime(), 0.8f) < 0.5f);
-		drawer.printText(global::mOxyfontSmall, Recti(anchorX, bottomY, 0, 10), "THE HOST WANTS TO START! PRESS READY (" + std::to_string(client->getLobbyReadyCheckSeconds()) + ")", 5, blink ? yellow : orange);
-	}
 	else if (nullptr != host)
 	{
 		int highPing = 0;
 		const int highSlot = host->getHighPingSlot(highPing);
 		const int relayedSlot = host->getRelayedSlot();
-		if (relayedSlot > 0 && !host->isReadyCheckActive())
+		if (relayedSlot > 0)
 		{
 			drawnStatus = "relay warning";
 			drawer.printText(global::mOxyfontSmall, Recti(anchorX, bottomY - 4, 0, 10), shorten(host->getPlayerName(relayedSlot), 12) + " plays through the relay server: more delay for them.", 5, red);
 			drawer.printText(global::mOxyfontSmall, Recti(anchorX, bottomY + 6, 0, 10), "Input delay (in OPTIONS) evens out the lag.", 5, grey);
-		}
-		else if (host->isReadyCheckActive())
-		{
-			drawnStatus = "ready check countdown";
-			drawer.printText(global::mOxyfontSmall, Recti(anchorX, bottomY - 4, 0, 10), "Waiting for players to get ready... " + std::to_string(host->getReadyCheckSecondsLeft()) + " s", 5, yellow);
-			drawer.printText(global::mOxyfontSmall, Recti(anchorX, bottomY + 6, 0, 10), "Press START GAME again to start without them.", 5, grey);
 		}
 		else if (highSlot > 0)
 		{
@@ -3071,9 +3024,8 @@ void LobbyMenu::renderRoom(Drawer& drawer, int anchorX, float alpha)
 		else
 		{
 			const int count = host->getConnectedClientCount();
-			const char* hint = (count == 0) ? "Waiting for friends to join..." : (host->areAllClientsReady() ? "Everybody is ready!" : "Waiting for everybody to be ready...");
-			drawnStatus = (count == 0) ? "waiting for friends hint" : (host->areAllClientsReady() ? "everybody ready hint" : "waiting for ready hint");
-			drawer.printText(global::mOxyfontSmall, Recti(anchorX, bottomY, 0, 10), hint, 5, host->areAllClientsReady() && count > 0 ? green : grey);
+			drawnStatus = (count == 0) ? "waiting for friends hint" : "friends are in hint";
+			drawer.printText(global::mOxyfontSmall, Recti(anchorX, bottomY, 0, 10), (count == 0) ? "Waiting for friends to join..." : "Press START GAME when you like.", 5, (count == 0) ? grey : green);
 		}
 	}
 

@@ -28,7 +28,6 @@ namespace NetplayFailure
 		CONNECTION_LOST,		// A running game lost its connection and could not get it back
 		BAD_GAME_DATA,			// The game data sent by the host was damaged or implausible
 		KICKED,					// The host removed this player from the lobby
-		LEFT_OUT,				// The ready check ran out before this player was ready: the game started without it
 		COUNT
 	};
 
@@ -46,7 +45,6 @@ namespace NetplayFailure
 			case Reason::CONNECTION_LOST:		return "CONNECTION_LOST";
 			case Reason::BAD_GAME_DATA:			return "BAD_GAME_DATA";
 			case Reason::KICKED:				return "KICKED";
-			case Reason::LEFT_OUT:				return "LEFT_OUT";
 			default:							return "NONE";
 		}
 	}
@@ -65,7 +63,6 @@ namespace NetplayFailure
 			case Reason::CONNECTION_LOST:		return "The connection to the host was lost.\nJoin again with the host's code.";
 			case Reason::BAD_GAME_DATA:			return "The game data from the host was damaged.\nTry joining again.";
 			case Reason::KICKED:				return "The host removed you from the lobby.";
-			case Reason::LEFT_OUT:				return "The game started while you were not ready.\nPress Retry to join the running game.";
 			default:							return "";
 		}
 	}

@@ -37,7 +37,6 @@ namespace NetplayLobby
 	static const int INPUT_DELAY_AUTO = -1;
 	static const int NUM_QUICK_MESSAGES = 12;
 	static const uint32 CHAT_MIN_INTERVAL_MS = 1200;
-	static const float READY_CHECK_SECONDS = 20.0f;
 	static const float GAME_RECONNECT_SECONDS = 90.0f;
 	static const float SLOT_RESERVATION_SECONDS = GAME_RECONNECT_SECONDS + 30.0f;
 	static const float KICK_BLOCK_SECONDS = 60.0f;
@@ -509,13 +508,11 @@ namespace NetplayLobby
 	// Character choice: every player picks the character they play with, in the lobby.
 	//
 	// What the game can really run (see DropInCoop/scripts/charpick.lemon, which carries a pick out):
-	//  - Player 1 (the host) plays the main character of the game: Sonic or Knuckles, each with Tails as the second character (the game's own
-	//    "Sonic & Tails" and "Knuckles & Tails"). "Game menu" keeps whatever the save slot / game menu says, as before this feature existed.
-	//  - Player 2 is the game's second character, which is Tails. If player 2 picks somebody else, that body is turned into the picked character.
-	//  - Players 3 and 4 are the extra characters of the mod ("party" actors): Sonic, Knuckles, or a character of an installed extra-slot mod.
-	//  - Tails exists once in the game (it is the second character), so only player 2 can be Tails, with one exception, the "seat swap": the host may pick Tails when
-	//    every friend supports it. Then the host's controller drives the Tails body and player 2 drives the main character, Sonic or Knuckles (the character that player 2
-	//    picks, never Tails and never an extra character: the main character of a game is one of the two). Players 3 and 4 do not change.
+	//  - Player 1 (the host) plays the main character of the game: Sonic, Knuckles or Tails. Next to Sonic or Knuckles the game brings its own Tails as the second
+	//    character; next to Tails the second character slot is empty and the mod fills it. "Game menu" keeps whatever the save slot / game menu says.
+	//  - Player 2 is the game's second character: Tails, or that body turned into the picked character.
+	//  - Players 3 and 4 are the extra characters of the mod ("party" actors): Sonic, Knuckles, Tails, or a character of an installed extra-slot mod.
+	//  - Everybody may be Tails: the game has one set of Tails' tails and sprite memory, so the mod gives every further Tails its own.
 	// An extra character is a character of an "extra slot" mod (Extra Slots Unlimited and the mods built on it): it has a slot number N (1 to 255),
 	// and its mod provides the script function "ExtraChar.startup_charN". The list of installed extra characters is read from the game's scripts at
 	// run time, it is not fixed in the program. Without such a mod the list is just Sonic, Tails and Knuckles.
@@ -527,8 +524,7 @@ namespace NetplayLobby
 	static const uint16 CHARACTER_MENU = 0xfffe;			// Player 1 only: the character chosen in the game's own menus (save slot, act select)
 	static const uint16 CHARACTER_NONE = 0xffff;			// On the wire: "no request", also "unknown"
 	static const int MAX_EXTRA_CHARACTERS = 24;				// More than this many extra characters are not offered (the list stays small and bounded)
-	static const uint8 FRIEND_FEATURE_SEAT_SWAP = 1;		// In the join message of a friend: it can play a game where the host is Tails (older versions send nothing, so the host never offers Tails to them)
-	static const uint8 LOBBY_PROTOCOL = 4;	// Version 4 requires the new snapshot wire format; older peers are refused.
+	static const uint8 LOBBY_PROTOCOL = 5;	// Version 5: no Ready step, so the lobby messages changed; older peers are refused.
 
 	inline bool isExtraCharacter(uint16 id)
 	{
@@ -601,23 +597,17 @@ namespace NetplayLobby
 	// The characters player "slot" (0 = host, 1 to 3 = friends) may pick, in the order in which the lobby cycles through them; the first one is the default.
 	// "configuredExtraSlot" is the extra slot that the mod's older setting "Player 3/4 Extra Character Slot" names for this player (0 = none): it is the default
 	// then, so that a host who set it up that way keeps what he had.
-	// "hostPick" is the character of the host (CHARACTER_NONE if not known) and "hostTailsAllowed" says whether the host may pick Tails: both only matter for the seat swap
-	// (see the top of this section). Without them, the rules are the old ones: only player 2 can be Tails.
-	inline std::vector<uint16> getChoicesForSlot(int slot, const CharacterList& available, int configuredExtraSlot = 0, uint16 hostPick = CHARACTER_NONE, bool hostTailsAllowed = false)
+	inline std::vector<uint16> getChoicesForSlot(int slot, const CharacterList& available, int configuredExtraSlot = 0)
 	{
 		std::vector<uint16> choices;
-		if (slot == 1 && hostPick == CHARACTER_TAILS)
-			return { CHARACTER_SONIC, CHARACTER_KNUCKLES };		// the host has Tails: player 2 plays the main character
 		switch (slot)
 		{
 			case 0:
-				choices = { CHARACTER_MENU, CHARACTER_SONIC, CHARACTER_KNUCKLES };
-				if (hostTailsAllowed)
-					choices.push_back(CHARACTER_TAILS);
+				choices = { CHARACTER_MENU, CHARACTER_SONIC, CHARACTER_TAILS, CHARACTER_KNUCKLES };
 				break;
 			case 1:  choices = { CHARACTER_TAILS, CHARACTER_SONIC, CHARACTER_KNUCKLES };  break;
-			case 2:  choices = { CHARACTER_KNUCKLES, CHARACTER_SONIC };  break;
-			case 3:  choices = { CHARACTER_SONIC, CHARACTER_KNUCKLES };  break;
+			case 2:  choices = { CHARACTER_KNUCKLES, CHARACTER_SONIC, CHARACTER_TAILS };  break;
+			case 3:  choices = { CHARACTER_SONIC, CHARACTER_KNUCKLES, CHARACTER_TAILS };  break;
 			default: return choices;
 		}
 		if (slot >= 1)		// (the host's character is the game's main character: an extra character is picked in the game's own menu there, when the mod supports it)
@@ -635,23 +625,23 @@ namespace NetplayLobby
 		return choices;
 	}
 
-	inline uint16 defaultCharacterForSlot(int slot, const CharacterList& available, int configuredExtraSlot = 0, uint16 hostPick = CHARACTER_NONE, bool hostTailsAllowed = false)
+	inline uint16 defaultCharacterForSlot(int slot, const CharacterList& available, int configuredExtraSlot = 0)
 	{
-		const std::vector<uint16> choices = getChoicesForSlot(slot, available, configuredExtraSlot, hostPick, hostTailsAllowed);
+		const std::vector<uint16> choices = getChoicesForSlot(slot, available, configuredExtraSlot);
 		return choices.empty() ? CHARACTER_SONIC : choices.front();
 	}
 
-	inline bool isCharacterAllowedForSlot(int slot, uint16 id, const CharacterList& available, int configuredExtraSlot = 0, uint16 hostPick = CHARACTER_NONE, bool hostTailsAllowed = false)
+	inline bool isCharacterAllowedForSlot(int slot, uint16 id, const CharacterList& available, int configuredExtraSlot = 0)
 	{
-		const std::vector<uint16> choices = getChoicesForSlot(slot, available, configuredExtraSlot, hostPick, hostTailsAllowed);
+		const std::vector<uint16> choices = getChoicesForSlot(slot, available, configuredExtraSlot);
 		return std::find(choices.begin(), choices.end(), id) != choices.end();
 	}
 
 	// What the host makes of a request: the request if it is allowed for that player (and installed), otherwise "fallback" (the pick the player had; if that is
 	// not allowed any more either, the slot's default). "outAdjusted" tells that the request was not accepted as asked.
-	inline uint16 sanitizeCharacterPick(int slot, uint16 requested, const CharacterList& available, uint16 fallback, bool* outAdjusted = nullptr, int configuredExtraSlot = 0, uint16 hostPick = CHARACTER_NONE, bool hostTailsAllowed = false)
+	inline uint16 sanitizeCharacterPick(int slot, uint16 requested, const CharacterList& available, uint16 fallback, bool* outAdjusted = nullptr, int configuredExtraSlot = 0)
 	{
-		if (isCharacterAllowedForSlot(slot, requested, available, configuredExtraSlot, hostPick, hostTailsAllowed))
+		if (isCharacterAllowedForSlot(slot, requested, available, configuredExtraSlot))
 		{
 			if (nullptr != outAdjusted)
 				*outAdjusted = false;
@@ -659,13 +649,13 @@ namespace NetplayLobby
 		}
 		if (nullptr != outAdjusted)
 			*outAdjusted = true;
-		return isCharacterAllowedForSlot(slot, fallback, available, configuredExtraSlot, hostPick, hostTailsAllowed) ? fallback : defaultCharacterForSlot(slot, available, configuredExtraSlot, hostPick, hostTailsAllowed);
+		return isCharacterAllowedForSlot(slot, fallback, available, configuredExtraSlot) ? fallback : defaultCharacterForSlot(slot, available, configuredExtraSlot);
 	}
 
 	// The next choice when a player cycles through the list (left and right); wraps around. A pick that is not in the list starts at the default.
-	inline uint16 nextCharacterChoice(int slot, uint16 current, int step, const CharacterList& available, int configuredExtraSlot = 0, uint16 hostPick = CHARACTER_NONE, bool hostTailsAllowed = false)
+	inline uint16 nextCharacterChoice(int slot, uint16 current, int step, const CharacterList& available, int configuredExtraSlot = 0)
 	{
-		const std::vector<uint16> choices = getChoicesForSlot(slot, available, configuredExtraSlot, hostPick, hostTailsAllowed);
+		const std::vector<uint16> choices = getChoicesForSlot(slot, available, configuredExtraSlot);
 		if (choices.empty())
 			return CHARACTER_SONIC;
 		const auto it = std::find(choices.begin(), choices.end(), current);
@@ -709,7 +699,7 @@ namespace NetplayLobby
 		inline bool isValid(const CharacterList& available) const
 		{
 			for (int slot = 0; slot < 4; ++slot)
-				if (!isCharacterAllowedForSlot(slot, mPicks[slot], available, 0, mPicks[0], true))		// (the host pick decides what player 2 may be; a computer that is asked supports a Tails host)
+				if (!isCharacterAllowedForSlot(slot, mPicks[slot], available))
 					return false;
 			return true;
 		}
@@ -722,12 +712,12 @@ namespace NetplayLobby
 	inline int findUnusableSessionPick(const uint16 picks[4], const CharacterList& available, const int configuredExtraSlots[4])
 	{
 		for (int slot = 0; slot < 4; ++slot)
-			if (!isCharacterAllowedForSlot(slot, picks[slot], available, (nullptr != configuredExtraSlots) ? configuredExtraSlots[slot] : 0, picks[0], true))
+			if (!isCharacterAllowedForSlot(slot, picks[slot], available, (nullptr != configuredExtraSlots) ? configuredExtraSlots[slot] : 0))
 				return slot;
 		return -1;
 	}
 
-	// The host waits this long for a friend's first lobby message (name, ready, character) before it starts the game and fixes the picks without it. Messages are
+	// The host waits this long for a friend's first lobby message (name, character) before it starts the game and fixes the picks without it. Messages are
 	// sent reliably (resent until confirmed), so a friend that is still silent after this long has a connection that is about to time out anyway.
 	static const float ANNOUNCE_WAIT_SECONDS = 10.0f;
 	inline bool mustWaitForAnnouncement(bool announced, float secondsSinceAuthenticated)
@@ -916,6 +906,6 @@ namespace NetplayLobby
 	enum class LeaveReason : uint8
 	{
 		KICKED = 1,			// The host removed the friend
-		NOT_READY = 2		// The ready check ran out and the friend was not ready: the game starts without it (it can join the running game)
+
 	};
 }

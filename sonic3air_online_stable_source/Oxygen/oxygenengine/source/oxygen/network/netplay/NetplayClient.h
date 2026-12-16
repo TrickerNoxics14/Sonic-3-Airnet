@@ -83,8 +83,7 @@ public:
 	inline uint8 getLobbyYourSlot() const	{ return mLobbyYourSlot; }
 	inline uint8 getLobbySlotState(int slot) const  { return (slot >= 0 && slot < 4) ? mLobbySlotState[slot] : 0; }
 	inline bool isLobbyHostStarting() const	{ return mLobbyHostStarting; }
-	inline bool isLobbyReady() const		{ return mLobbyMyReady; }
-	void sendLobbyReady(bool ready);		// Also tells the host our name
+	void sendLobbyHello();					// Tells the host our name and character
 
 	// More from the host's lobby messages
 	struct ChatLine
@@ -96,7 +95,6 @@ public:
 	inline int getLobbyPing(int slot) const  { return (slot >= 0 && slot < 4 && mLobbyPingMs[slot] != 0xffff) ? (int)mLobbyPingMs[slot] : -1; }
 	inline int getLobbyDelaySetting() const  { return (mLobbyDelaySetting == 0xff) ? -1 : (int)mLobbyDelaySetting; }
 	inline int getLobbyEffectiveDelay() const  { return (int)mLobbyEffectiveDelay; }
-	inline int getLobbyReadyCheckSeconds() const  { return (int)mLobbyReadyCheckSeconds; }
 	inline const std::deque<ChatLine>& getChatLog() const  { return mChatLog; }
 
 	// Character choice (see NetplayLobbyLogic.h): what this player wants, and what the host says everybody plays
@@ -191,12 +189,10 @@ private:
 	uint8 mLobbySlotState[4] = { 0 };
 	bool mLobbyHostStarting = false;
 	bool mLobbyKnown = false;
-	bool mLobbyMyReady = false;
 	std::string mLobbyNames[4];
 	uint16 mLobbyPingMs[4] = { 0xffff, 0xffff, 0xffff, 0xffff };
 	uint8 mLobbyDelaySetting = 0xff;
 	uint8 mLobbyEffectiveDelay = 0;
-	uint8 mLobbyReadyCheckSeconds = 0;
 	uint16 mMyCharacter = NetplayLobby::CHARACTER_NONE;		// The character this player asked for (CHARACTER_NONE until the host told which one is the default of the slot)
 	uint16 mLobbyCharacters[4] = { NetplayLobby::CHARACTER_NONE, NetplayLobby::CHARACTER_NONE, NetplayLobby::CHARACTER_NONE, NetplayLobby::CHARACTER_NONE };
 	bool mLobbyCharactersLocked = false;

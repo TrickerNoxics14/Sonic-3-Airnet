@@ -631,7 +631,7 @@ namespace
 			packet.mSlotState[0] = 1; packet.mSlotState[1] = 3; packet.mSlotState[2] = 2;
 			packet.mNames[0] = "Hosty"; packet.mNames[1] = "Friend One"; packet.mNames[2] = "Knux";
 			packet.mPingMs[1] = 212; packet.mPingMs[2] = 40;
-			packet.mDelaySetting = 0xff; packet.mEffectiveDelay = 3; packet.mReadyCheckSeconds = 17;
+			packet.mDelaySetting = 0xff; packet.mEffectiveDelay = 3;
 			std::vector<uint8> bytes;
 			{
 				VectorBinarySerializer serializer(false, bytes);
@@ -640,7 +640,7 @@ namespace
 			LobbyStatePacket back;
 			VectorBinarySerializer reader(true, bytes);
 			const bool ok = back.serializePacket(reader, 1);
-			report("lobby: the lobby state packet carries names, pings, input delay and ready check", ok && back.mNames[0] == "Hosty" && back.mNames[1] == "Friend One" && back.mPingMs[1] == 212 && back.mPingMs[3] == 0xffff && back.mEffectiveDelay == 3 && back.mDelaySetting == 0xff && back.mReadyCheckSeconds == 17 && back.mYourSlot == 2);
+			report("lobby: the lobby state packet carries names, pings, input delay", ok && back.mNames[0] == "Hosty" && back.mNames[1] == "Friend One" && back.mPingMs[1] == 212 && back.mPingMs[3] == 0xffff && back.mEffectiveDelay == 3 && back.mDelaySetting == 0xff && back.mYourSlot == 2);
 		}
 		{
 			// An absurdly long name or chat text on the wire is refused, not allocated
@@ -655,14 +655,14 @@ namespace
 			LobbyChatPacket back;
 			VectorBinarySerializer reader(true, bytes);
 			const bool refused = !back.serializePacket(reader, 1) || back.mText.size() <= LobbyChatPacket::MAX_TEXT_BYTES;
-			LobbyReadyPacket readyPacket;
+			LobbyHelloPacket readyPacket;
 			readyPacket.mName = std::string(5000, 'b');
 			std::vector<uint8> readyBytes;
 			{
 				VectorBinarySerializer serializer(false, readyBytes);
 				readyPacket.serializePacket(serializer, 1);
 			}
-			LobbyReadyPacket readyBack;
+			LobbyHelloPacket readyBack;
 			VectorBinarySerializer readyReader(true, readyBytes);
 			const bool readyRefused = !readyBack.serializePacket(readyReader, 1) || readyBack.mName.size() <= LobbyStatePacket::MAX_NAME_BYTES;
 			report("lobby: over-long names and chat lines on the wire are refused", refused && readyRefused);
@@ -782,7 +782,7 @@ namespace
 		const bool read = back.serializePacket(reader, 1);
 		report("away packet: writes two bytes and reads them back, is not reliable", read && bytes.size() == 2 && back.mSlot == 2 && back.mAway == 1 && !packet.isReliablePacket());
 		const uint32 awayType = (uint32)PlayerAwayPacket::PACKET_TYPE;
-		const uint32 others[] = { (uint32)StartGamePacket::PACKET_TYPE, (uint32)LobbyStatePacket::PACKET_TYPE, (uint32)LobbyReadyPacket::PACKET_TYPE, (uint32)LobbyChatPacket::PACKET_TYPE, (uint32)LobbyChatBroadcastPacket::PACKET_TYPE,
+		const uint32 others[] = { (uint32)StartGamePacket::PACKET_TYPE, (uint32)LobbyStatePacket::PACKET_TYPE, (uint32)LobbyHelloPacket::PACKET_TYPE, (uint32)LobbyChatPacket::PACKET_TYPE, (uint32)LobbyChatBroadcastPacket::PACKET_TYPE,
 			(uint32)LobbyPingPacket::PACKET_TYPE, (uint32)LobbyPongPacket::PACKET_TYPE, (uint32)LobbyLeavePacket::PACKET_TYPE, (uint32)SyncCheckPacket::PACKET_TYPE, (uint32)ResyncRequestPacket::PACKET_TYPE,
 			(uint32)JoinStateLoadedPacket::PACKET_TYPE, (uint32)GameStateIncrementPacket::PACKET_TYPE, (uint32)PlayerInputIncrementPacket::PACKET_TYPE, (uint32)JoinChallengePacket::PACKET_TYPE,
 			(uint32)JoinAuthPacket::PACKET_TYPE, (uint32)JoinReplyPacket::PACKET_TYPE, (uint32)JoinStateChunkPacket::PACKET_TYPE };
@@ -810,28 +810,6 @@ namespace
 		VectorBinarySerializer reader(true, bytes);
 		return packet.serializePacket(reader, 1);
 	}
-
-	// The join message exactly as the versions 1.3.0 to 1.3.5 read it (no friend flags): what a host of those versions makes of the bytes a newer friend sends
-	struct JoinAuthPacketOfOlderVersions : public highlevel::PacketBase
-	{
-		uint32 getPacketType() const override { return 0x4a4f4c44; }
-		uint32 mClientNonce = 0;
-		uint64 mProof = 0;
-		uint8 mPreferredSlot = 0;
-		uint32 mClientToken = 0;
-		uint8 mLobbyProtocol = 0;
-		void serializeContent(VectorBinarySerializer& serializer, uint8) override
-		{
-			serializer.serialize(mClientNonce);
-			serializer.serialize(mProof);
-			serializer.serialize(mPreferredSlot);
-			serializer.serialize(mClientToken);
-			if (!serializer.isReading() || serializer.getRemaining() >= 1)
-				serializer.serialize(mLobbyProtocol);
-			else
-				mLobbyProtocol = 0;
-		}
-	};
 
 	void runCharacterTests()
 	{
@@ -867,48 +845,27 @@ namespace
 			report("characters: without an extra-slot mod nothing but Sonic, Tails and Knuckles (and the host menu choice) is offered", onlyStock);
 			report("characters: the defaults are the old roles (host: the game menu, player 2 Tails, player 3 Knuckles, player 4 Sonic)",
 				defaultCharacterForSlot(0, stockOnly) == CHARACTER_MENU && defaultCharacterForSlot(1, stockOnly) == CHARACTER_TAILS && defaultCharacterForSlot(2, stockOnly) == CHARACTER_KNUCKLES && defaultCharacterForSlot(3, stockOnly) == CHARACTER_SONIC);
-			report("characters: Tails exists once (it is the second character of the game): only player 2 can be Tails, and only the host can say game menu",
-				!isCharacterAllowedForSlot(0, CHARACTER_TAILS, stockOnly) && isCharacterAllowedForSlot(1, CHARACTER_TAILS, stockOnly) && !isCharacterAllowedForSlot(2, CHARACTER_TAILS, stockOnly) && !isCharacterAllowedForSlot(3, CHARACTER_TAILS, stockOnly) &&
+			report("characters: every player can be Tails, and only the host can say game menu",
+				isCharacterAllowedForSlot(0, CHARACTER_TAILS, stockOnly) && isCharacterAllowedForSlot(1, CHARACTER_TAILS, stockOnly) && isCharacterAllowedForSlot(2, CHARACTER_TAILS, stockOnly) && isCharacterAllowedForSlot(3, CHARACTER_TAILS, stockOnly) &&
 				isCharacterAllowedForSlot(0, CHARACTER_MENU, stockOnly) && !isCharacterAllowedForSlot(1, CHARACTER_MENU, stockOnly) && !isCharacterAllowedForSlot(2, CHARACTER_MENU, stockOnly));
 			report("characters: two players may pick the same character (Sonic and Sonic, Knuckles and Knuckles)",
 				isCharacterAllowedForSlot(0, CHARACTER_SONIC, stockOnly) && isCharacterAllowedForSlot(1, CHARACTER_SONIC, stockOnly) && isCharacterAllowedForSlot(2, CHARACTER_SONIC, stockOnly) && isCharacterAllowedForSlot(3, CHARACTER_SONIC, stockOnly) &&
 				isCharacterAllowedForSlot(2, CHARACTER_KNUCKLES, stockOnly) && isCharacterAllowedForSlot(3, CHARACTER_KNUCKLES, stockOnly));
 		}
 
-		// The seat swap: the host may be Tails (the game's second character) if every friend can handle it; then player 2 plays the main character of the game
+		// Players 1 and 2 may both be Tails (the mod gives the second one a body, tails and sprites of its own)
 		{
 			const uint16 TAILS = CHARACTER_TAILS;
-			report("characters: the host can be Tails only where that is allowed (every friend supports the seat swap): not by default, not when a friend does not",
-				isCharacterAllowedForSlot(0, TAILS, stockOnly, 0, CHARACTER_NONE, true) && !isCharacterAllowedForSlot(0, TAILS, stockOnly, 0, CHARACTER_NONE, false) && !isCharacterAllowedForSlot(0, TAILS, stockOnly));
-			const std::vector<uint16> hostTailsChoices = getChoicesForSlot(1, withExtras, 0, TAILS, true);
-			report("characters: with a Tails host, player 2 plays Sonic or Knuckles (the main character): no Tails, no extra character, Sonic by default",
-				hostTailsChoices == std::vector<uint16>({ CHARACTER_SONIC, CHARACTER_KNUCKLES }) && defaultCharacterForSlot(1, withExtras, 0, TAILS, true) == CHARACTER_SONIC &&
-				!isCharacterAllowedForSlot(1, TAILS, withExtras, 0, TAILS, true) && !isCharacterAllowedForSlot(1, makeExtraCharacter(201), withExtras, 0, TAILS, true));
-			report("characters: with any other host pick, player 2 keeps its old choices (Tails first, Sonic, Knuckles, then the extras)",
-				getChoicesForSlot(1, withExtras, 0, CHARACTER_SONIC, true) == getChoicesForSlot(1, withExtras) && getChoicesForSlot(1, withExtras, 0, CHARACTER_MENU, true) == getChoicesForSlot(1, withExtras) &&
-				defaultCharacterForSlot(1, withExtras, 0, CHARACTER_KNUCKLES, true) == CHARACTER_TAILS);
-			bool samePartyChoices = true;
-			for (int slot = 2; slot <= 3; ++slot)
-				samePartyChoices = samePartyChoices && (getChoicesForSlot(slot, withExtras, 90, TAILS, true) == getChoicesForSlot(slot, withExtras, 90));
-			report("characters: players 3 and 4 are not affected by a Tails host (they are the extra bodies of the party mode, never Tails)",
-				samePartyChoices && !isCharacterAllowedForSlot(2, TAILS, withExtras, 0, TAILS, true) && !isCharacterAllowedForSlot(3, TAILS, withExtras, 0, TAILS, true));
-			report("characters: the host cycles game menu, Sonic, Knuckles, Tails and round again where Tails is allowed; without it Tails is skipped",
-				nextCharacterChoice(0, CHARACTER_KNUCKLES, 1, stockOnly, 0, CHARACTER_NONE, true) == TAILS && nextCharacterChoice(0, TAILS, 1, stockOnly, 0, CHARACTER_NONE, true) == CHARACTER_MENU &&
-				nextCharacterChoice(0, CHARACTER_MENU, -1, stockOnly, 0, CHARACTER_NONE, true) == TAILS && nextCharacterChoice(0, CHARACTER_KNUCKLES, 1, stockOnly) == CHARACTER_MENU);
-			bool adjusted = false;
-			const uint16 refused = sanitizeCharacterPick(1, TAILS, stockOnly, CHARACTER_SONIC, &adjusted, 0, TAILS, true);
-			report("characters: when the host is Tails, a friend's request for Tails is refused and the friend keeps what it had", refused == CHARACTER_SONIC && adjusted);
-			report("characters: when the host takes Tails, the pick of a friend who had Tails is fixed to the default (Sonic) by the same check",
-				sanitizeCharacterPick(1, TAILS, stockOnly, TAILS, &adjusted, 0, TAILS, true) == CHARACTER_SONIC && adjusted);
-			SessionCharacters tailsHost;
-			tailsHost.mPicks[0] = TAILS; tailsHost.mPicks[1] = CHARACTER_KNUCKLES; tailsHost.mPicks[2] = CHARACTER_SONIC; tailsHost.mPicks[3] = CHARACTER_KNUCKLES;
-			SessionCharacters twoTails = tailsHost;
-			twoTails.mPicks[1] = TAILS;
-			SessionCharacters oldRoles;		// the picks of old versions: game menu, Tails, Knuckles, Sonic
+			report("characters: the host's choices are game menu, Sonic, Tails and Knuckles, cycled round in that order",
+				getChoicesForSlot(0, stockOnly) == std::vector<uint16>({ CHARACTER_MENU, CHARACTER_SONIC, TAILS, CHARACTER_KNUCKLES }) &&
+				nextCharacterChoice(0, CHARACTER_SONIC, 1, stockOnly) == TAILS && nextCharacterChoice(0, TAILS, 1, stockOnly) == CHARACTER_KNUCKLES && nextCharacterChoice(0, CHARACTER_MENU, -1, stockOnly) == CHARACTER_KNUCKLES);
+			SessionCharacters twoTails;
+			twoTails.mPicks[0] = TAILS; twoTails.mPicks[1] = TAILS; twoTails.mPicks[2] = CHARACTER_SONIC; twoTails.mPicks[3] = CHARACTER_KNUCKLES;
+			SessionCharacters oldRoles;		// game menu, Tails, Knuckles, Sonic
 			const int noConfigured[4] = { 0, 0, 0, 0 };
-			report("characters: the start picks of a Tails host are valid, two Tails are not, and the old roles stay valid",
-				tailsHost.isValid(stockOnly) && !twoTails.isValid(stockOnly) && oldRoles.isValid(stockOnly) &&
-				findUnusableSessionPick(tailsHost.mPicks, stockOnly, noConfigured) == -1 && findUnusableSessionPick(twoTails.mPicks, stockOnly, noConfigured) == 1 && findUnusableSessionPick(oldRoles.mPicks, stockOnly, noConfigured) == -1);
+			report("characters: two Tails are valid start picks, and the old roles stay valid",
+				twoTails.isValid(stockOnly) && oldRoles.isValid(stockOnly) &&
+				findUnusableSessionPick(twoTails.mPicks, stockOnly, noConfigured) == -1 && findUnusableSessionPick(oldRoles.mPicks, stockOnly, noConfigured) == -1);
 		}
 
 		// With an extra-slot mod: its characters are offered to the friends, but only if they are installed
@@ -930,7 +887,7 @@ namespace
 			bool adjusted = true;
 			uint16 result = sanitizeCharacterPick(2, CHARACTER_SONIC, withExtras, CHARACTER_KNUCKLES, &adjusted);
 			report("characters: a possible request is accepted as it is", result == CHARACTER_SONIC && !adjusted);
-			result = sanitizeCharacterPick(2, CHARACTER_TAILS, withExtras, CHARACTER_SONIC, &adjusted);
+			result = sanitizeCharacterPick(2, CHARACTER_MENU, withExtras, CHARACTER_SONIC, &adjusted);
 			report("characters: an impossible request keeps what the player had, and says that it was changed", result == CHARACTER_SONIC && adjusted);
 			result = sanitizeCharacterPick(2, 0xbeef, withExtras, 0x1234, &adjusted);
 			report("characters: when even what the player had is not possible any more the default of the slot is used", result == CHARACTER_KNUCKLES && adjusted);
@@ -961,7 +918,7 @@ namespace
 			std::vector<uint16> sortedVisited(visited), sortedChoices(choices);
 			std::sort(sortedVisited.begin(), sortedVisited.end());
 			std::sort(sortedChoices.begin(), sortedChoices.end());
-			report("characters: cycling visits every choice once and comes back to the start", sortedVisited == sortedChoices && current == defaultCharacterForSlot(2, withExtras) && choices.size() == 2 + 3);
+			report("characters: cycling visits every choice once and comes back to the start", sortedVisited == sortedChoices && current == defaultCharacterForSlot(2, withExtras) && choices.size() == 3 + 3);
 			report("characters: cycling backwards from the default goes to the last choice; an unknown pick starts at the default",
 				nextCharacterChoice(2, CHARACTER_KNUCKLES, -1, withExtras) == makeExtraCharacter(201) && nextCharacterChoice(2, 0x7777, 1, withExtras) == choices[1] &&
 				nextCharacterChoice(9, CHARACTER_SONIC, 1, withExtras) == CHARACTER_SONIC);
@@ -1024,8 +981,8 @@ namespace
 			const int missingExtra = findUnusableSessionPick(session.mPicks, stockOnly, configured);
 			const int missingEmpty = findUnusableSessionPick(session.mPicks, gone, configured);
 			report("characters: a friend finds out whether it can use the host's picks exactly as sent; an extra character that it does not have is reported (slot 3), never replaced", usable == -1 && missingExtra == 2 && missingEmpty == 2);
-			uint16 tailsForThree[4] = { CHARACTER_MENU, CHARACTER_TAILS, CHARACTER_TAILS, CHARACTER_SONIC };		// Tails exists once: slot 3 may not have it
-			report("characters: picks that no slot may have (Tails for player 3) are reported too, so a friend refuses a start message that could not come from a real host", findUnusableSessionPick(tailsForThree, withExtras, configured) == 2 && findUnusableSessionPick(tailsForThree, withExtras, nullptr) == 2);
+			uint16 tailsForThree[4] = { CHARACTER_MENU, CHARACTER_TAILS, CHARACTER_MENU, CHARACTER_SONIC };		// "game menu" is the host's alone: slot 3 may not have it
+			report("characters: picks that no slot may have (the game menu for player 3) are reported too, so a friend refuses a start message that could not come from a real host", findUnusableSessionPick(tailsForThree, withExtras, configured) == 2 && findUnusableSessionPick(tailsForThree, withExtras, nullptr) == 2);
 		}
 
 		// A friend's new request is not undone by lobby states that are older than the host's answer
@@ -1064,27 +1021,26 @@ namespace
 
 		// Packets
 		{
-			LobbyReadyPacket ready;
-			ready.mReady = 1;
+			LobbyHelloPacket ready;
 			ready.mName = "Knux";
 			ready.mCharacter = makeExtraCharacter(201);
 			const std::vector<uint8> bytes = writePacket(ready);
-			LobbyReadyPacket back;
+			LobbyHelloPacket back;
 			const bool ok = readPacketBytes(back, bytes);
-			report("characters: the ready message carries the character that the player wants", ok && back.mCharacter == makeExtraCharacter(201) && back.mReady == 1 && back.mName == "Knux");
+			report("characters: the hello message carries the character that the player wants", ok && back.mCharacter == makeExtraCharacter(201) && back.mName == "Knux");
 			// A message without the character (an older version) reads as no request, not as an error and not as garbage
 			std::vector<uint8> shortBytes(bytes.begin(), bytes.end() - 2);
-			LobbyReadyPacket oldStyle;
+			LobbyHelloPacket oldStyle;
 			const bool oldOk = readPacketBytes(oldStyle, shortBytes);
 			report("characters: a ready message without the character part is read as no request (nothing breaks)", oldOk && oldStyle.mCharacter == CHARACTER_NONE && oldStyle.mName == "Knux");
 			// Truncated in the middle of the character: no crash, the result is a refusal or no request
 			std::vector<uint8> oneByteTooShort(bytes.begin(), bytes.end() - 1);
-			LobbyReadyPacket cut;
+			LobbyHelloPacket cut;
 			const bool cutOk = readPacketBytes(cut, oneByteTooShort);
 			report("characters: a ready message cut in the middle of the character is refused or ignored, never half read", !cutOk || cut.mCharacter == CHARACTER_NONE);
 			std::vector<uint8> empty;
-			LobbyReadyPacket nothing;
-			report("characters: an empty ready message is refused without a crash", !readPacketBytes(nothing, empty));
+			LobbyHelloPacket nothing;
+			report("characters: an empty hello message is refused without a crash", !readPacketBytes(nothing, empty));
 			// Forged numbers in the two character bytes
 			bool garbageSafe = true;
 			for (int value = 0; value < 0x10000 && garbageSafe; value += 257)
@@ -1092,12 +1048,12 @@ namespace
 				std::vector<uint8> forged(bytes);
 				forged[forged.size() - 2] = (uint8)(value & 0xff);
 				forged[forged.size() - 1] = (uint8)(value >> 8);
-				LobbyReadyPacket forgedPacket;
+				LobbyHelloPacket forgedPacket;
 				garbageSafe = readPacketBytes(forgedPacket, forged) && forgedPacket.mCharacter == (uint16)value;
 				const uint16 checked = sanitizeCharacterPick(2, forgedPacket.mCharacter, withExtras, CHARACTER_KNUCKLES);
 				garbageSafe = garbageSafe && isCharacterAllowedForSlot(2, checked, withExtras);
 			}
-			report("characters: forged character numbers in the ready message are read, and then refused by the check of the host", garbageSafe);
+			report("characters: forged character numbers in the hello message are read, and then refused by the check of the host", garbageSafe);
 		}
 		{
 			LobbyStatePacket state;
@@ -1214,30 +1170,17 @@ namespace
 			const std::vector<uint8> bytes = writePacket(auth);
 			JoinAuthPacket back;
 			const bool ok = readPacketBytes(back, bytes);
-			std::vector<uint8> oldBytes(bytes.begin(), bytes.end() - 2);		// (without the version of the lobby messages and the friend flags: the first versions)
+			std::vector<uint8> oldBytes(bytes.begin(), bytes.end() - 1);		// (without the version of the lobby messages: the first versions)
 			JoinAuthPacket oldBack;
 			const bool oldOk = readPacketBytes(oldBack, oldBytes);
 			report("compatibility: the join message carries the version of the lobby messages, and one without it reads as version 0 (the host then refuses it as another version)",
 				ok && back.mLobbyProtocol == LOBBY_PROTOCOL && back.mClientToken == 77 && oldOk && oldBack.mLobbyProtocol == 0 && oldBack.mClientToken == 77 && LOBBY_PROTOCOL != 0);
-			// The friend flags (a trailing byte): the seat swap. A friend of the versions that have the lobby version but no flags reads as 0, and a host of those versions
-			// ignores the extra byte (a reader never complains about bytes it does not read)
-			JoinAuthPacket flagged;
-			flagged.mClientNonce = 7; flagged.mProof = 9; flagged.mPreferredSlot = 2; flagged.mClientToken = 77; flagged.mLobbyProtocol = LOBBY_PROTOCOL; flagged.mFeatures = FRIEND_FEATURE_SEAT_SWAP;
-			const std::vector<uint8> flaggedBytes = writePacket(flagged);
-			JoinAuthPacket flaggedBack;
-			const bool flaggedOk = readPacketBytes(flaggedBack, flaggedBytes);
-			std::vector<uint8> noFlags(flaggedBytes.begin(), flaggedBytes.end() - 1);
-			JoinAuthPacket noFlagsBack;
-			const bool noFlagsOk = readPacketBytes(noFlagsBack, noFlags);
+			// v1.4.0 friends append one byte of flags, which nobody needs any more: a reader never complains about bytes it does not read
 			std::vector<uint8> extra(bytes);
-			extra.push_back(0x5a);
+			extra.push_back(0x01);
 			JoinAuthPacket extraBack;
-			const bool extraOk = readPacketBytes(extraBack, extra);
-			JoinAuthPacketOfOlderVersions asOlderHostReadsIt;
-			const bool olderHostOk = readPacketBytes(asOlderHostReadsIt, flaggedBytes);
-			report("compatibility: the join message tells whether the friend supports the seat swap (a Tails host); the versions without the flag read as 0, and a reader that does not know the flag is not troubled by it",
-				flaggedOk && flaggedBack.mFeatures == FRIEND_FEATURE_SEAT_SWAP && flaggedBack.mLobbyProtocol == LOBBY_PROTOCOL && flaggedBack.mClientToken == 77 &&
-				noFlagsOk && noFlagsBack.mFeatures == 0 && noFlagsBack.mLobbyProtocol == LOBBY_PROTOCOL && olderHostOk && asOlderHostReadsIt.mClientToken == 77 && asOlderHostReadsIt.mLobbyProtocol == LOBBY_PROTOCOL && extraOk && extraBack.mClientToken == 77 && extraBack.mLobbyProtocol == LOBBY_PROTOCOL && extraBack.mFeatures == 0);		// (the bytes already end with the flags: a second trailing byte is not read by anybody)
+			report("compatibility: a join message with a trailing byte of flags (v1.4.0) is read like any other",
+				readPacketBytes(extraBack, extra) && extraBack.mClientToken == 77 && extraBack.mLobbyProtocol == LOBBY_PROTOCOL);
 			JoinReplyPacket reply;
 			reply.mResult = (uint8)NetplayAuth::JoinResult::VERSION_MISMATCH;
 			reply.mLobbyProtocol = LOBBY_PROTOCOL;

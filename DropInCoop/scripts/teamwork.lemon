@@ -493,6 +493,14 @@ function void Character.CheckDiedStateEnd()
 	// Only intercept the same off-screen boundary at which vanilla commits death.
 	bool offscreen = global.inv_gravity ? s16(char.position.y.u16) <= s16(camera.position.y.u16 - 0x10) : s16(char.position.y.u16) > s16(camera.position.y.u16 + 0x100)
 	u32 partner = A0 == DropIn.P1 ? DropIn.P2 : DropIn.P1
+	if (DropIn.ownLives() && dropin.joined && global.time_over == 0 && (A0 == DropIn.P1 || A0 == DropIn.P2))
+	{
+		// Online everybody's death is their own (lives.lemon)
+		if (offscreen && DropIn.handleDeath(A0 == DropIn.P1 ? 0 : 1))
+			return
+		base.Character.CheckDiedStateEnd()
+		return
+	}
 	if ((A0 == DropIn.P1 || A0 == DropIn.P2) && offscreen && DropIn.canCheckpointRespawn() && u8[partner + 5] < base_state.DIED && (A0 == DropIn.P2 || lives_counter > 1 || Game.getSetting(SETTING_INFINITE_LIVES)))
 	{
 		if (!Game.onCharacterDied(A0 == DropIn.P1 ? 0 : 1))
@@ -509,5 +517,8 @@ function void Character.CheckDiedStateEnd()
 		DropIn.placePlayer(A0, dropin.team_checkpoint_x, DropIn.alignedPlayerY(A0, dropin.team_checkpoint_y, dropin.team_checkpoint_height), dropin.team_checkpoint_layer, dropin.team_checkpoint_sprite)
 		return
 	}
+	// Player 2 as a body of the mod: it comes back by itself ("p2ActorUpdate"). The game would take it for player 1 and take one of player 1's lives.
+	if (A0 == DropIn.P2 && DropIn.isPlayer2Actor())
+		return
 	base.Character.CheckDiedStateEnd()
 }

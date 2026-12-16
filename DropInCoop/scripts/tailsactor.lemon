@@ -1,0 +1,187 @@
+//# script-feature-level(2)
+
+// Every player can be Tails. The game has room for one: its values that all Tails characters would share are set aside while another player's Tails has its turn,
+// and each of these has tails of its own (a private copy, drawn directly), so they never disturb player 1's or each other's.
+// "index" is the player slot (1 to 3); player 1 is the game's own Tails.
+
+constant u32 DropIn.ACTOR_TAILS = 0x8fe280		// Tails objects of players 2 to 4 (0x4a bytes each, 0x50 apart), outside the object table
+
+global u8 dropin.tails_carry2		// Is this Tails carrying somebody, and the pause before the next catch
+global u8 dropin.tails_carry3
+global u8 dropin.tails_carry4
+global u8 dropin.tails_catch2
+global u8 dropin.tails_catch3
+global u8 dropin.tails_catch4
+global u8 dropin.carry_actor		// The player slot of the Tails whose turn it is (0 = nobody's)
+global u16 dropin.actor_pad			// The real input of player 1 during that turn (the carried player jumps off with their own controller)
+
+global u16 dropin.kept_control
+global u16 dropin.kept_yoffset
+global u8 dropin.kept_super
+global u16 dropin.kept_routine
+global u16 dropin.kept_control_counter
+global u16 dropin.kept_respawn
+global u8 dropin.kept_up_timer
+global u8 dropin.kept_ai_jumping
+global u8 dropin.kept_carrying
+global u8 dropin.kept_catch
+global u8 dropin.kept_water
+
+function u32 DropIn.actorTailsObject(u8 index)
+{
+	return DropIn.ACTOR_TAILS + u32(index - 1) * 0x50
+}
+
+// A fresh body: no tails animation yet, nobody carried
+function void DropIn.resetActorTails(u8 index)
+{
+	u32 object = DropIn.actorTailsObject(index)
+	zeroMemory(object, 0x4a)
+	u8[object + 0x04] = render_flag.WORLD
+	DropIn.setActorCarry(index, 0, 0)
+}
+
+function void DropIn.setActorCarry(u8 index, u8 carrying, u8 timeout)
+{
+	if (index == 1)
+	{
+		dropin.tails_carry2 = carrying
+		dropin.tails_catch2 = timeout
+	}
+	else if (index == 2)
+	{
+		dropin.tails_carry3 = carrying
+		dropin.tails_catch3 = timeout
+	}
+	else
+	{
+		dropin.tails_carry4 = carrying
+		dropin.tails_catch4 = timeout
+	}
+}
+
+// "realPad" is player 1's input (control.pad1 as it was before the actor's own input was put there)
+function void DropIn.beginActorTails(u8 index, u16 realPad)
+{
+	dropin.actor_pad = realPad
+	dropin.carry_actor = index
+	dropin.kept_control = control.tails
+	dropin.kept_yoffset = camera.yoffset.tails
+	dropin.kept_super = super.active.tails
+	dropin.kept_routine = tails.ai_routine
+	dropin.kept_control_counter = tails.control_counter
+	dropin.kept_respawn = tails.respawn_counter
+	dropin.kept_up_timer = tails.up_press_timer
+	dropin.kept_ai_jumping = tails.ai_jumping
+	dropin.kept_carrying = tails.carrying
+	dropin.kept_catch = tails.catch_timeout
+	dropin.kept_water = level.HCZ_water_current_flags.tails
+	super.active.tails = 0
+	tails.ai_routine = 0x06
+	tails.control_counter = 600
+	tails.respawn_counter = 0
+	tails.carrying = index == 1 ? dropin.tails_carry2 : index == 2 ? dropin.tails_carry3 : dropin.tails_carry4
+	tails.catch_timeout = index == 1 ? dropin.tails_catch2 : index == 2 ? dropin.tails_catch3 : dropin.tails_catch4
+	level.HCZ_water_current_flags.tails = 0
+}
+
+function void DropIn.endActorTails(u8 index)
+{
+	DropIn.setActorCarry(index, tails.carrying, tails.catch_timeout)
+	control.tails = dropin.kept_control
+	camera.yoffset.tails = dropin.kept_yoffset
+	super.active.tails = dropin.kept_super
+	tails.ai_routine = dropin.kept_routine
+	tails.control_counter = dropin.kept_control_counter
+	tails.respawn_counter = dropin.kept_respawn
+	tails.up_press_timer = dropin.kept_up_timer
+	tails.ai_jumping = dropin.kept_ai_jumping
+	tails.carrying = dropin.kept_carrying
+	tails.catch_timeout = dropin.kept_catch
+	level.HCZ_water_current_flags.tails = dropin.kept_water
+	dropin.carry_actor = 0
+}
+
+// A Tails that dies or leaves lets go of whoever hangs on
+function void DropIn.dropActorCarry(u8 index)
+{
+	DropIn.beginActorTails(index, control.pad1)
+	Tails.CheckDropSonic()
+	DropIn.endActorTails(index)
+}
+
+// What "TailsTails.Update" does for player 1's tails, on the private copy of this player's (A0 = the player)
+function void DropIn.updateActorTails(u8 index)
+{
+	pushAll()
+	A2 = A0
+	A0 = DropIn.actorTailsObject(index)
+	objA0.position.x.u16 = u16[A2 + 0x10]
+	objA0.position.y.u16 = u16[A2 + 0x14]
+	u8[A0 + 0x26] = u8[A2 + 0x26]
+	objA0.flags2a = u8[A2 + 0x2a]
+	D0 = u8[A2 + 0x20]
+	if ((u8[A2 + 0x2a] & char.flag.PUSHING) && u8[A2 + 0x22] >= 0xa9 && u8[A2 + 0x22] <= 0xac)
+		D0 = 4
+	if (u8[A0 + 0x34] != D0.u8)
+	{
+		u8[A0 + 0x34] = D0.u8
+		objA0.state = u8[0x016164 + D0.s16]
+	}
+	A1 = 0x016196
+	UpdateTailsAnimation_inner()
+	if (global.inv_gravity && objA0.state != 0x03)
+		objA0.render_flags ^= render_flag.FLIP_Y
+	popAll()
+}
+
+function void DropIn.drawActorTails(u8 index, s16 px, s16 py, u8 flags, u16 renderQueue)
+{
+	u32 player = A0
+	A0 = DropIn.actorTailsObject(index)
+	u8 animationSprite = char.animation.sprite
+	flags = (flags & SPRITE_FLAG_PRIO) | (objA0.render_flags & (SPRITE_FLAG_FLIP_X | SPRITE_FLAG_FLIP_Y))
+	A0 = player
+	u64 key = stringformat(stringformat("%s_tails_0x%02x", getCharacterSpriteKey(CHARACTER_TAILS)), animationSprite)
+	if (!Renderer.hasCustomSprite(key))
+		key = Renderer.setupCustomCharacterSprite(0x336620, 0x344d74, 0x344bb8, animationSprite, 0x00)
+	Renderer.drawCustomSprite(key, px, py, 0x40 + CHARACTER_TAILS * 0x20, flags, renderQueue)
+}
+
+// Carrying: a Tails cannot carry themself. A carried Tails hangs on with Tails' own picture (the game always puts Sonic's hanging pictures there).
+//# address-hook(0x0143ba)
+function void Tails.UpdateCarrySonic()
+{
+	if (A0 == A1)
+		return
+	// In an actor's turn the actor's input stands where the game reads player 1's: the carried player's own input is put back for this
+	u16 actorInput = control.pad1
+	if (dropin.carry_actor != 0)
+	{
+		control.pad1 = dropin.actor_pad
+		D0.u16 = dropin.actor_pad
+	}
+	base.Tails.UpdateCarrySonic()
+	control.pad1 = actorInput
+	if (tails.carrying && u8[A1 + 0x38] == CHARACTER_TAILS)
+	{
+		u32 carrier = A0
+		u32 hang = tableLookupAddress(0x015ab0, u16(char.state.HANGING) * 2)
+		u8[A1 + 0x20] = char.state.HANGING
+		u8[A1 + 0x22] = u8[hang + 1]
+		if (A1 == DropIn.P1)
+		{
+			pushAll()
+			A0 = DropIn.P1
+			UpdateTailsSpritePatterns()
+			popAll()
+		}
+		A0 = carrier
+	}
+}
+
+// Tails is shorter than the others
+function u8 DropIn.uprightRadius()
+{
+	return char.character == CHARACTER_TAILS ? char.hitbox.y.UPRIGHT_TAILS : char.hitbox.y.UPRIGHT
+}

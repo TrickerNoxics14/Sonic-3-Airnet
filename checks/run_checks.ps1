@@ -676,12 +676,12 @@ try
 			{
 			Write-Step "L. Online lobby: a friend joins by the code and presses Ready, the host sees it"
 
-			$lobby = Invoke-OnlineJoin (New-SessionCode) @{ "S3AIR_LOBBY_AUTOREADY" = "1" } 5 "L1"
-			$hostSawReady = $lobby.Log -match "lobby: player 2 is ready"
-			$hostAllReady = $lobby.Log -match "lobby: all players are ready"
+			$lobby = Invoke-OnlineJoin (New-SessionCode) @{} 5 "L1"
+			$hostSawReady = $lobby.Log -match "lobby: player 2 is in"
+			$hostAllReady = -not ($lobby.Log -match "is ready|not ready")
 			$friendSawLobby = $lobby.Log -match "lobby: you are slot 2"
-			Add-Result "L1" "The friend joins and the host sees the Ready press" ($lobby.Reached -and $hostSawReady) ("joined: " + $lobby.Reached + ", host saw ready: " + $hostSawReady)
-			Add-Result "L2" "The host knows when every friend is ready" $hostAllReady ""
+			Add-Result "L1" "The friend joins and is in without pressing anything" ($lobby.Reached -and $hostSawReady) ("joined: " + $lobby.Reached + ", host saw ready: " + $hostSawReady)
+			Add-Result "L2" "There is no Ready step: nothing in the host's log waits for one" $hostAllReady ""
 			Add-Result "L3" "The friend receives the lobby list from the host" $friendSawLobby ""
 
 			# The same through the lobby menu of the released package: two copies start at the main menu, one creates a lobby, one joins it with the code
@@ -706,10 +706,10 @@ try
 				$uiHost = Start-LobbyInstance @{ "S3AIR_LOBBY_OPEN" = "hostlan"; "S3AIR_LOBBY_CODE" = $uiCode; "S3AIR_LOGNAME" = "_host" }
 				Start-Sleep -Seconds 12
 				$uiHost.Refresh(); [void][LobbyWin]::MoveWindow($uiHost.MainWindowHandle, 0, 0, 760, 480, $true)
-				$uiFriend = Start-LobbyInstance @{ "S3AIR_LOBBY_OPEN" = "join"; "S3AIR_LOBBY_CODE" = $uiCode; "S3AIR_LOBBY_AUTOREADY" = "1"; "S3AIR_LOGNAME" = "_friend" }
+				$uiFriend = Start-LobbyInstance @{ "S3AIR_LOBBY_OPEN" = "join"; "S3AIR_LOBBY_CODE" = $uiCode;; "S3AIR_LOGNAME" = "_friend" }
 				Start-Sleep -Seconds 8
 				$uiFriend.Refresh(); [void][LobbyWin]::MoveWindow($uiFriend.MainWindowHandle, 780, 0, 760, 480, $true)
-				$uiReady = Wait-Until { (Read-SharedText $hostLogFile) -match "lobby: all players are ready" } 90
+				$uiReady = Wait-Until { (Read-SharedText $hostLogFile) -match "lobby: player 2 is in" } 90
 				Start-Sleep -Seconds 4
 
 				# Pictures of both lobby screens (of the windows, as a player sees them)
@@ -734,8 +734,8 @@ try
 
 				$uiHostLog = Read-SharedText $hostLogFile
 				$uiFriendLog = Read-SharedText $friendLogFile
-				Add-Result "L4" "Through the lobby menu: the friend joins the host's lobby with the code" (($uiHostLog -match "lobby: player 2 is ready") -and ($uiFriendLog -match "lobby: you are slot 2")) ""
-				Add-Result "L5" "Through the lobby menu: the host sees that everybody is ready" $uiReady ""
+				Add-Result "L4" "Through the lobby menu: the friend joins the host's lobby with the code" (($uiHostLog -match "lobby: player 2 is in") -and ($uiFriendLog -match "lobby: you are slot 2")) ""
+				Add-Result "L5" "Through the lobby menu: the friend counts as in right away" $uiReady ""
 			}
 			catch
 			{
@@ -751,7 +751,7 @@ try
 			# ---------------------------------------------------------------------------------------------------
 			if (($Only -contains 'L') -or ($Only -contains 'L2'))
 			{
-			Write-Step 'L2. Lobby features: names, ping, chat, input delay, reconnect to the slot, kick, ready check (host and two friends, one computer)'
+			Write-Step 'L2. Lobby features: names, ping, chat, input delay, reconnect to the slot, kick, start (host and two friends, one computer)'
 
 			Set-ActiveMods @('DropInCoop')
 			Stop-StartedProcesses
@@ -777,14 +777,14 @@ try
 			try
 			{
 				# The host: opens the lobby, sets a fixed input delay of 3 after a few seconds, kicks player 2 (slot index 1) after 45 seconds,
-				# presses START GAME after 55 seconds (all counted from the moment the first friend is in), with a short ready check of 10 seconds
-				$l2Host = Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'hostlan'; 'S3AIR_LOBBY_CODE' = $l2Code; 'S3AIR_LOGNAME' = '_lhost'; 'S3AIR_PLAYER_NAME' = 'Hosty'; 'S3AIR_LOBBY_AUTODELAY' = '3@8'; 'S3AIR_LOBBY_AUTOKICK' = '1@45'; 'S3AIR_LOBBY_AUTOSTART' = '55'; 'S3AIR_LOBBY_READY_TIMEOUT' = '10' }
+				# presses START GAME after 55 seconds (all counted from the moment the first friend is in)
+				$l2Host = Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'hostlan'; 'S3AIR_LOBBY_CODE' = $l2Code; 'S3AIR_LOGNAME' = '_lhost'; 'S3AIR_PLAYER_NAME' = 'Hosty'; 'S3AIR_LOBBY_AUTODELAY' = '3@8'; 'S3AIR_LOBBY_AUTOKICK' = '1@45'; 'S3AIR_LOBBY_AUTOSTART' = '55' }
 				Start-Sleep -Seconds 14
-				# Friend one: a normal name, presses Ready, says a quick message, then tries to flood the chat
-				$l2F1 = Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'join'; 'S3AIR_LOBBY_CODE' = $l2Code; 'S3AIR_LOGNAME' = '_lf1'; 'S3AIR_PLAYER_NAME' = 'Friend One'; 'S3AIR_LOBBY_AUTOREADY' = '1'; 'S3AIR_LOBBY_CHAT' = '5|'; 'S3AIR_LOBBY_CHAT_SPAM' = '1'; 'S3AIR_LOBBY_AUTORETRY' = '1' }
+				# Friend one: a normal name, says a quick message, then tries to flood the chat
+				$l2F1 = Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'join'; 'S3AIR_LOBBY_CODE' = $l2Code; 'S3AIR_LOGNAME' = '_lf1'; 'S3AIR_PLAYER_NAME' = 'Friend One'; 'S3AIR_LOBBY_CHAT' = '5|'; 'S3AIR_LOBBY_CHAT_SPAM' = '1'; 'S3AIR_LOBBY_AUTORETRY' = '1' }
 				$f1In = Wait-Until { (Get-NetLog '_lhost') -match 'a friend proved the code and is player 2' } 90
 				Start-Sleep -Seconds 4
-				# Friend two: a name full of forbidden characters and too long, never presses Ready, writes a free text with markup, and loses its connection once
+				# Friend two: a name full of forbidden characters and too long, writes a free text with markup, and loses its connection once
 				$l2F2 = Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'join'; 'S3AIR_LOBBY_CODE' = $l2Code; 'S3AIR_LOGNAME' = '_lf2'; 'S3AIR_PLAYER_NAME' = 'Bad<Name>|XY 12345678901234'; 'S3AIR_LOBBY_CHAT' = '0|Hi <b>there</b> :)'; 'S3AIR_NETPLAY_LOBBY_DROP_TEST' = '1'; 'S3AIR_LOBBY_AUTORETRY' = '1' }
 				$f2In = Wait-Until { (Get-NetLog '_lhost') -match 'a friend proved the code and is player 3' } 90
 				$backInSlot = Wait-Until { (Get-NetLog '_lf2') -match 'reconnected to the lobby, back in player slot 3' } 90
@@ -795,16 +795,11 @@ try
 				Save-WindowPicture $l2Host (Join-Path $lastLogs 'L2-lobby-host.png') @($l2F1, $l2F2)
 				Save-WindowPicture $l2F2 (Join-Path $lastLogs 'L2-lobby-friend2.png') @($l2Host, $l2F1)
 
-				# The kick, then the ready check that ends without the friend who never pressed Ready
+				# The kick, then START GAME with the friend who is left
 				$kicked = Wait-Until { (Get-NetLog '_lf1') -match 'Netplay failure: KICKED' } 120
 				Start-Sleep -Seconds 2
 				Save-WindowPicture $l2F1 (Join-Path $lastLogs 'L2-kicked-friend1.png') @($l2Host, $l2F2)
-				$readyDone = Wait-Until { (Get-NetLog '_lhost') -match 'ready check timed out, starting without' } 120
-				$leftOut = Wait-Until { (Get-NetLog '_lf2') -match 'Netplay failure: LEFT_OUT' } 30
-				Start-Sleep -Seconds 2
-				Save-WindowPicture $l2F2 (Join-Path $lastLogs 'L2-leftout-friend2.png') @($l2Host, $l2F1)
-				# The player who was left out presses Retry (a test switch does it eight seconds later): nothing blocks it, it gets a slot again
-				$cameBack = Wait-Until { ([regex]::Matches((Get-NetLog '_lhost'), 'a friend proved the code and is player 3')).Count -ge 3 } 60
+				$startedAtOnce = Wait-Until { (Get-NetLog '_lhost') -match 'Lobby: START GAME with 1 friend' } 120
 
 				$hostText = Get-NetLog '_lhost'
 				$f1Text = Get-NetLog '_lf1'
@@ -822,8 +817,7 @@ try
 				Add-Result 'L11' 'Reconnect: a friend whose connection drops comes back to the same player slot with its name' ($backInSlot -and ($f2Text -match 'automated check dropping the lobby connection') -and ($f2Text -match 'lost the lobby connection, trying to come back to player slot 3') -and ($hostText -match 'friend came back.*player slot 3') -and ([regex]::Matches($hostText, 'player 3 is called "BadNameXY 12"').Count -ge 2)) ("back in slot 3: $backInSlot")
 				$retryRefused = (([regex]::Matches($f1Text, 'Netplay failure: KICKED')).Count -ge 2) -and ($hostText -match 'refused .* the host removed this player a moment ago')
 				Add-Result 'L12' 'Kick: the host removes a player, who is told so (no Retry button) and cannot come back right away' ($kicked -and ($hostText -match 'kicked player 2 \(Friend One\)') -and ($f1Text -match 'showing the problem to the player \(KICKED\) without a Retry button') -and $retryRefused) ("told: $kicked, a retry a few seconds later was refused: $retryRefused")
-				Add-Result 'L14' 'A player who was left out can press Retry and is in the lobby again (the ready check is not a kick)' ($cameBack -and (([regex]::Matches((Get-NetLog '_lf2'), 'Netplay failure: LEFT_OUT')).Count -eq 1)) ("back in the lobby: $cameBack")
-				Add-Result 'L13' 'Ready check: the host starts without waiting forever; the player who is not ready gets a prompt and is left out' ($readyDone -and ($hostText -match 'ready check started, 10 seconds') -and ($f2Text -match 'the host wants to start, ready check running') -and ($hostText -match 'player 3 \(BadNameXY 12\) was not ready and is left out') -and $leftOut) ("timed out: $readyDone, left out told: $leftOut")
+				Add-Result 'L13' 'START GAME starts at once with whoever is in: no prompt, no countdown, nobody is left out' ($startedAtOnce -and -not ($f2Text -match 'Netplay failure')) ("started: $startedAtOnce")
 			}
 			catch
 			{
@@ -983,7 +977,7 @@ try
 
 				$wHostProc = Start-GameProcess @{ 'S3AIR_NETPLAY' = "hostdirect:$wSecret"; 'S3AIR_LOBBY_OPEN' = 'show'; 'S3AIR_LOGNAME' = '_whost'; 'S3AIR_PLAYER_NAME' = 'Hosty'; 'S3AIR_NETPLAY_DELAY' = 'auto' }
 				Start-Sleep -Seconds 12
-				$wFriendProc = Start-GameProcess @{ 'S3AIR_NETPLAY' = ("joindirect:" + $wSecret + ":28841"); 'S3AIR_LOBBY_OPEN' = 'show'; 'S3AIR_LOBBY_AUTOREADY' = '1'; 'S3AIR_LOGNAME' = '_wfriend'; 'S3AIR_PLAYER_NAME' = 'Laggy' }
+				$wFriendProc = Start-GameProcess @{ 'S3AIR_NETPLAY' = ("joindirect:" + $wSecret + ":28841"); 'S3AIR_LOBBY_OPEN' = 'show'; 'S3AIR_LOGNAME' = '_wfriend'; 'S3AIR_PLAYER_NAME' = 'Laggy' }
 				$w4In = Wait-Until { (Get-NetLog '_whost') -match 'a friend proved the code and is player 2' } 120
 				$w4Warned = Wait-Until { (Get-NetLog '_whost') -match 'Lobby: showing the high ping warning for player 2' } 60
 				$w4Drawn = Wait-Until { (Get-NetLog '_whost') -match 'Lobby: on screen: high ping warning' } 30		# written by the screen drawing code itself: a warning hidden by another message would not appear
@@ -1275,8 +1269,8 @@ try
 				Remove-NetLogs @('_xhost', '_xfriend', '_xfriend2')
 				[void](Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'hostlan'; 'S3AIR_LOBBY_CODE' = $lobbyCode; 'S3AIR_NETPLAY_MAXCLIENTS' = '1'; 'S3AIR_LOGNAME' = '_xhost' })
 				Start-Sleep -Seconds 14
-				$firstFriend = Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'join'; 'S3AIR_LOBBY_CODE' = $lobbyCode; 'S3AIR_LOBBY_AUTOREADY' = '1'; 'S3AIR_LOGNAME' = '_xfriend' }
-				$firstIn = Wait-Until { (Get-NetLog '_xhost') -match 'lobby: player 2 is ready' } 90
+				$firstFriend = Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'join'; 'S3AIR_LOBBY_CODE' = $lobbyCode; 'S3AIR_LOGNAME' = '_xfriend' }
+				$firstIn = Wait-Until { (Get-NetLog '_xhost') -match 'lobby: player 2 is in' } 90
 				$secondFriend = Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'join'; 'S3AIR_LOBBY_CODE' = $lobbyCode; 'S3AIR_LOBBY_AUTORETRY' = '1'; 'S3AIR_LOGNAME' = '_xfriend2' }
 				$fullTold = Wait-Until { (Get-NetLog '_xfriend2') -match 'Netplay failure: LOBBY_FULL' } 90
 				Start-Sleep -Seconds 3
@@ -1308,7 +1302,7 @@ try
 					if ($case.Close) { $hostVars['S3AIR_NETPLAY_CLOSE_AFTER'] = '4' }
 					$closingHost = Start-GameProcess $hostVars
 					Start-Sleep -Seconds 14
-					[void](Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'join'; 'S3AIR_LOBBY_CODE' = $closeCode; 'S3AIR_LOBBY_AUTOREADY' = '1'; 'S3AIR_LOGNAME' = '_xfriend' })
+					[void](Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'join'; 'S3AIR_LOBBY_CODE' = $closeCode; 'S3AIR_LOGNAME' = '_xfriend' })
 					$inLobby = Wait-Until { (Get-NetLog '_xfriend') -match 'lobby: you are slot 2' } 90
 					if (-not $case.Close -and $inLobby) { Start-Sleep -Seconds 3; Stop-Process -Id $closingHost.Id -Force -ErrorAction SilentlyContinue }
 					$closedTold = Wait-Until { (Get-NetLog '_xfriend') -match 'Netplay failure: HOST_CLOSED' } 150
@@ -1442,7 +1436,7 @@ try
 					[void](Start-DeadEndProxy (Join-Path $lastLogs 'Y-proxy-Y3.txt'))
 					$y3Host = Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'hostlan'; 'S3AIR_LOBBY_CODE' = $y3Code; 'S3AIR_RELAY' = $yRelayAddress; 'S3AIR_LOGNAME' = '_yhost'; 'S3AIR_PLAYER_NAME' = 'Hosty' }
 					Start-Sleep -Seconds 12
-					$y3Friend = Start-GameProcess @{ 'S3AIR_NETPLAY' = "joinintro:${y3Code}:28841"; 'S3AIR_LOBBY_OPEN' = 'show'; 'S3AIR_LOBBY_AUTOREADY' = '1'; 'S3AIR_RELAY' = $yRelayAddress; 'S3AIR_LOGNAME' = '_yfriend'; 'S3AIR_PLAYER_NAME' = 'Relayed' }
+					$y3Friend = Start-GameProcess @{ 'S3AIR_NETPLAY' = "joinintro:${y3Code}:28841"; 'S3AIR_LOBBY_OPEN' = 'show'; 'S3AIR_RELAY' = $yRelayAddress; 'S3AIR_LOGNAME' = '_yfriend'; 'S3AIR_PLAYER_NAME' = 'Relayed' }
 					$y3In = Wait-Until { (Get-NetLog '_yhost') -match 'a friend proved the code and is player 2' } 120
 					$y3Drawn = Wait-Until { (Get-NetLog '_yhost') -match 'Lobby: on screen: relay warning' } 30		# the host screen really drew the relay warning
 					Start-Sleep -Seconds 6
@@ -1765,7 +1759,7 @@ public class RelayFlood
 					return ,@([regex]::Matches($text, ('CHECK\|' + [regex]::Escape($name) + '\|PASS\|([^\r\n]*)')) | ForEach-Object { $_.Groups[1].Value })
 				}
 
-				function Invoke-KScenario([string]$id, [bool]$withExtra, [hashtable]$picks, [bool]$reconnects, [string]$gameZone, [int]$friendCount = 3, [hashtable]$hostExtra = @{})
+				function Invoke-KScenario([string]$id, [bool]$withExtra, [hashtable]$picks, [bool]$reconnects, [string]$gameZone, [int]$friendCount = 3, [hashtable]$hostExtra = @{}, [string[]]$friendInputs = @('128', '136', '132'), [string]$lastReport = 'charpick b')
 				{
 					# One host and three friends on this computer, all through the lobby screens. $picks: the S3AIR_CHARACTER of 'host', 'f1', 'f2', 'f3' (a missing key: no pick).
 					Install-KMods $withExtra ($friendCount + 1)
@@ -1793,9 +1787,9 @@ public class RelayFlood
 					{
 						$friendIndex++
 						$vars = $common.Clone()
-						$vars['S3AIR_LOBBY_OPEN'] = 'join'; $vars['S3AIR_LOBBY_CODE'] = $code; $vars['S3AIR_LOGNAME'] = $suffixes[$key]; $vars['S3AIR_LOBBY_AUTOREADY'] = '1'
+						$vars['S3AIR_LOBBY_OPEN'] = 'join'; $vars['S3AIR_LOBBY_CODE'] = $code; $vars['S3AIR_LOGNAME'] = $suffixes[$key]
 						$vars['S3AIR_PLAYER_NAME'] = ('Friend ' + $friendIndex); $vars['S3AIR_CHECK_CAPTURE_PREFIX'] = ($id + '-' + $key)
-						$vars['S3AIR_NETPLAY_TEST_INPUT'] = @('128', '136', '132')[$friendIndex - 1]
+						$vars['S3AIR_NETPLAY_TEST_INPUT'] = $friendInputs[$friendIndex - 1]
 						if ($picks.ContainsKey($key)) { $vars['S3AIR_CHARACTER'] = $picks[$key] }
 						if ($reconnects -and $key -eq 'f2') { $vars['S3AIR_NETPLAY_LOBBY_DROP_TEST'] = '1' }		# its lobby connection breaks once and it comes back to the same slot and pick
 						if ($reconnects -and $key -eq 'f3') { $vars['S3AIR_NETPLAY_RECONNECT_TEST'] = '1' }			# its game connection breaks once while playing
@@ -1804,7 +1798,7 @@ public class RelayFlood
 						$in = Wait-Until { (Get-NetLog $suffixes.host) -match ('a friend proved the code and is player ' + $slotNumber) } 90
 						$joinedOk = $joinedOk -and $in
 					}
-					$allReady = Wait-Until { (Get-NetLog $suffixes.host) -match 'lobby: all players are ready' } 60
+					$allReady = Wait-Until { [regex]::Matches((Get-NetLog $suffixes.host), 'lobby: player \d is in').Count -ge ($suffixes.Count - 1) } 60
 					Start-Sleep -Seconds 4
 					# The lobby as the host and as the second friend see it (names, the character of each player, the CHARACTER entry)
 					if ($allReady)
@@ -1813,8 +1807,8 @@ public class RelayFlood
 						$lastFriend = $(if ($friendKeys.Count -ge 2) { 'f2' } else { 'f1' })
 						Save-KWindow $procs[$lastFriend] (Join-Path $lastLogs ($id + '-lobby-friend.png')) @(@($procs.host) + @($friendKeys | Where-Object { $_ -ne $lastFriend } | ForEach-Object { $procs[$_] }))
 					}
-					$started = Wait-Until { (Get-NetLog $suffixes.host) -match 'the host starts the level' } 120
-					$reportsNeeded = 'charpick b'
+					$started = Wait-Until { (Get-NetLog $suffixes.host) -match 'the host starts the level' } 240
+					$reportsNeeded = $lastReport
 					$reported = Wait-Until {
 						$all = $true
 						foreach ($suffix in $suffixes.Values) { if ((Get-KReports (Get-NetLog $suffix) $reportsNeeded).Count -eq 0) { $all = $false } }
@@ -1904,6 +1898,82 @@ public class RelayFlood
 				finally { Stop-StartedProcesses }
 				}
 
+				# --- K5, K6: the host is Tails. The game brings no second character then, so the mod has to put player 2 there; player 2 (K5 Knuckles, K6 a second Tails) walks right. (Act 2: in the opening stretch of act 1 only a Sonic host's friend has a view.)
+				foreach ($case in @(@{ id = 'K5'; friend = 'knuckles'; pick = '0002'; body = 2 }, @{ id = 'K6'; friend = 'tails'; pick = '0001'; body = 1 })) {
+				$id = $case.id
+				if (Run-K $id) {
+				try
+				{
+					$k5 = Invoke-KScenario $id $false @{ host = 'tails'; f1 = $case.friend } $false '0x0001' 1 @{} @('136') $(if ($case.friend -eq 'tails') { 'charpick g' } else { 'charpick life4' })
+					$t = $k5.Texts
+					$expected = 'picks 0001 ' + $case.pick + ' 0002 0000 bodies 1 ' + $case.body + ' 255 255 p2actor 1 p2x 0 x3 0 x4 0 second 1 chars 2 party 2 p2dust 1'
+					$allExpected = $true; $detail = @(); $driven = $true; $tailsDetail = @()
+					foreach ($key in @('host', 'f1'))
+					{
+						$reports = Get-KReports $t[$key] 'charpick a'
+						$bReports = Get-KReports $t[$key] 'charpick b'
+						$ok = ($reports.Count -ge 1) -and ($reports[0] -eq $expected) -and ($bReports.Count -ge 1) -and ($bReports[0] -eq $expected)
+						$allExpected = $allExpected -and $ok
+						$detail += ($key + ': ' + $(if ($reports.Count -ge 1) { $reports[0] } else { 'no report' }))
+						$line = Get-KReports $t[$key] 'charpick tails'
+						$wantView = $(if ($key -eq 'host') { 0 } else { 1 })		# (only the friend's computer shows the second view)
+						$driven = $driven -and ($line.Count -ge 1) -and ($line[0] -eq ('owner b000 view ' + $wantView + ' led 1'))
+						$tailsDetail += ($key + ': ' + $(if ($line.Count -ge 1) { $line[0] } else { 'no report' }))
+					}
+					Add-Result ($id + 'a') 'Tails host: on both computers player 1 is Tails and player 2 is there as the picked character (and still is much later)' ($k5.JoinedOk -and $allExpected) ($detail -join ' | ')
+					Add-Result ($id + 'b') 'Tails host: the tails belong to player 1, the friend has a view of its own, and player 2 is steered by the friend (walks ahead)' $driven ($tailsDetail -join ' | ')
+					$wanted = @{ life1 = 'alive 1 restarted 0 took 1 0'; life2 = 'alive 1 restarted 0 took 0 1'; life3 = 'out 1 restarted 0 p1 1'; life4 = 'restarted 1 p1 1 p2 1' }
+					$names = @{ life1 = 'Player 1 dies: comes back without restarting the level and loses one life of their own'; life2 = 'Player 2 dies: comes back and loses one life of their own'; life3 = 'Player 2 spends the last life: watches, nothing restarts'; life4 = 'When nobody is left the level starts again and both play' }
+					foreach ($step in @('life1', 'life2', 'life3', 'life4'))
+					{
+						$got = @(foreach ($key in @('host', 'f1')) { $line = Get-KReports $t[$key] ('charpick ' + $step); $(if ($line.Count -ge 1) { $line[0] } else { 'no report' }) })
+						Add-Result ($id + '-' + $step) $names[$step] (@($got | Where-Object { $_ -ne $wanted[$step] }).Count -eq 0) ($got -join ' | ')
+					}
+					if ($case.friend -eq 'tails')
+					{
+						$flights = @(foreach ($key in @('host', 'f1')) { $line = Get-KReports $t[$key] 'charpick f'; $(if ($line.Count -ge 1) { $line[0] } else { 'no report' }) })
+						Add-Result ($id + 'f') 'The second Tails flies, with a flight timer of its own' (@($flights | Where-Object { $_ -ne 'flying 1 own timer 1' }).Count -eq 0) ($flights -join ' | ')
+						$carries = @(foreach ($key in @('host', 'f1')) { $line = Get-KReports $t[$key] 'charpick g'; $(if ($line.Count -ge 1) { $line[0] } else { 'no report' }) })
+						Add-Result ($id + 'c') 'The second Tails carries player 1 Tails, who hangs on with Tails'' own picture' (@($carries | Where-Object { $_ -ne 'carry 1 hangs 1' }).Count -eq 0) ($carries -join ' | ')
+					}
+					Test-KSync $k5 $id 'a Tails host'
+					$errors = ($t.host + $t.f1) -match $errorPattern
+					Add-Result ($id + 'e') 'No script errors or crashes with a Tails host' (-not $errors -and $k5.Started -and $k5.Reported) ("started: $($k5.Started), all reported: $($k5.Reported)")
+				}
+				catch
+				{
+					Add-Result ($id + 'a') "Character choice scenario $id ran" $false $_.Exception.Message
+				}
+				finally { Stop-StartedProcesses }
+				}
+				}
+
+				# --- K7: all four players are Tails
+				if (Run-K 'K7') {
+				try
+				{
+					$k7 = Invoke-KScenario 'K7' $false @{ host = 'tails'; f1 = 'tails'; f2 = 'tails'; f3 = 'tails' } $false '0x0001'
+					$t = $k7.Texts
+					$expected = 'picks 0001 0001 0001 0001 bodies 1 1 1 1 p2actor 1 p2x 0 x3 0 x4 0 second 1 chars 2 party 4 p2dust 1'
+					$all = $true; $detail = @()
+					foreach ($key in @('host', 'f1', 'f2', 'f3'))
+					{
+						$a = Get-KReports $t[$key] 'charpick a'; $b = Get-KReports $t[$key] 'charpick b'
+						$all = $all -and ($a.Count -ge 1) -and ($a[0] -eq $expected) -and ($b.Count -ge 1) -and ($b[0] -eq $expected)
+						$detail += ($key + ': ' + $(if ($b.Count -ge 1) { $b[0] } else { 'no report' }))
+					}
+					Add-Result 'K7a' 'Four players, all Tails, on every computer' ($k7.JoinedOk -and $all) ($detail -join ' | ')
+					Test-KSync $k7 'K7' 'four Tails'
+					$errors = ($t.host + $t.f1 + $t.f2 + $t.f3) -match $errorPattern
+					Add-Result 'K7e' 'No script errors or crashes with four Tails' (-not $errors -and $k7.Started -and $k7.Reported) ("started: $($k7.Started), all reported: $($k7.Reported)")
+				}
+				catch
+				{
+					Add-Result 'K7a' 'Character choice scenario K7 ran' $false $_.Exception.Message
+				}
+				finally { Stop-StartedProcesses }
+				}
+
 				# --- K2: the test extra-slot character is NOT installed: a friend asks for it anyway, another for nonsense; the host refuses, they keep the roles of old
 				if (Run-K 'K2') {
 				try
@@ -1937,7 +2007,7 @@ public class RelayFlood
 				if (Run-K 'K3') {
 				try
 				{
-					$k3 = Invoke-KScenario 'K3' $true @{ f1 = 'extra202' } $false '0x0001' 1
+					$k3 = Invoke-KScenario 'K3' $true @{ f1 = 'extra202' } $false '0x0001' 1 @{} @('128') 'charpick life4'
 					$t = $k3.Texts
 					$expected = 'picks fffe 01ca 0002 0000 bodies 0 2 255 255 p2actor 1 p2x 202 x3 0 x4 0 second 1 chars 0 party 2 p2dust 0'
 					$allExpected = $true; $detail = @()
@@ -1958,6 +2028,13 @@ public class RelayFlood
 						$drawDetail += ($key + ': ' + $(if ($roleLine.Count -ge 1) { $roleLine[0] } else { 'no report' }))
 					}
 					Add-Result 'K3b' 'The extra character of player 2 was drawn by its own mod on both computers' $drawn ($drawDetail -join ' | ')
+					$wanted = @{ life1 = 'alive 1 restarted 0 took 1 0'; life2 = 'alive 1 restarted 0 took 0 1'; life3 = 'out 1 restarted 0 p1 1'; life4 = 'restarted 1 p1 1 p2 1' }
+					$names = @{ life1 = 'Player 1 dies: comes back without restarting the level and loses one life of their own'; life2 = 'Player 2 dies: comes back and loses one life of their own'; life3 = 'Player 2 spends the last life: watches, nothing restarts'; life4 = 'When nobody is left the level starts again and both play' }
+					foreach ($step in @('life1', 'life2', 'life3', 'life4'))
+					{
+						$got = @(foreach ($key in @('host', 'f1')) { $line = Get-KReports $t[$key] ('charpick ' + $step); $(if ($line.Count -ge 1) { $line[0] } else { 'no report' }) })
+						Add-Result ('K3' + '-' + $step) $names[$step] (@($got | Where-Object { $_ -ne $wanted[$step] }).Count -eq 0) ($got -join ' | ')
+					}
 					Test-KSync $k3 'K3' 'two players, player 2 turned into an extra character'
 					$errors = ($t.host + $t.f1) -match $errorPattern
 					Add-Result 'K3e' 'No script errors or crashes with player 2 as an extra character' (-not $errors -and $k3.Started -and $k3.Reported) ("started: $($k3.Started), all reported: $($k3.Reported)")
@@ -2143,7 +2220,7 @@ public class RelayFlood
 					{
 						$friendIndex++
 						$vars = $common.Clone()
-						$vars['S3AIR_LOBBY_OPEN'] = 'join'; $vars['S3AIR_LOBBY_CODE'] = $code; $vars['S3AIR_LOGNAME'] = $suffixes[$key]; $vars['S3AIR_LOBBY_AUTOREADY'] = '1'
+						$vars['S3AIR_LOBBY_OPEN'] = 'join'; $vars['S3AIR_LOBBY_CODE'] = $code; $vars['S3AIR_LOGNAME'] = $suffixes[$key]
 						$vars['S3AIR_PLAYER_NAME'] = ('Friend ' + $friendIndex); $vars['S3AIR_CHECK_CAPTURE_PREFIX'] = ($id + '-' + $key)
 						$vars['S3AIR_NETPLAY_TEST_INPUT'] = $friendInputs[$friendIndex - 1]
 						$procs[$key] = Start-GameProcess $vars
@@ -2151,8 +2228,8 @@ public class RelayFlood
 						$in = Wait-Until { (Get-NetLog $suffixes.host) -match ('a friend proved the code and is player ' + $slotNumber) } 90
 						$joinedOk = $joinedOk -and $in
 					}
-					$allReady = Wait-Until { (Get-NetLog $suffixes.host) -match 'lobby: all players are ready' } 60
-					$started = Wait-Until { (Get-NetLog $suffixes.host) -match 'the host starts the level' } 120
+					$allReady = Wait-Until { [regex]::Matches((Get-NetLog $suffixes.host), 'lobby: player \d is in').Count -ge ($suffixes.Count - 1) } 60
+					$started = Wait-Until { (Get-NetLog $suffixes.host) -match 'the host starts the level' } 240
 					$reported = Wait-Until {
 						$all = $true
 						foreach ($suffix in $suffixes.Values) { if ((Get-JReports (Get-NetLog $suffix) 'bs back').Count -eq 0) { $all = $false } }
@@ -2481,9 +2558,9 @@ public class RelayFlood
 					$r11Code = New-SessionCode
 					[void](Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'hostlan'; 'S3AIR_LOBBY_CODE' = $r11Code; 'S3AIR_LOGNAME' = '_rhost'; 'S3AIR_LOBBY_AUTOSTART' = '35'; 'S3AIR_LOBBY_AUTOGAME' = '0x0001' })
 					Start-Sleep -Seconds 10
-					[void](Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'join'; 'S3AIR_LOBBY_CODE' = $r11Code; 'S3AIR_LOGNAME' = '_rf1'; 'S3AIR_LOBBY_AUTOREADY' = '1' })
+					[void](Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'join'; 'S3AIR_LOBBY_CODE' = $r11Code; 'S3AIR_LOGNAME' = '_rf1' })
 					[void](Wait-Until { (Get-NetLog '_rhost') -match 'a friend proved the code and is player 2' } 90)
-					[void](Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'join'; 'S3AIR_LOBBY_CODE' = $r11Code; 'S3AIR_LOGNAME' = '_rf2'; 'S3AIR_LOBBY_AUTOREADY' = '1'; 'S3AIR_CHARACTER' = 'sonic'; 'S3AIR_NETPLAY_LOBBY_DROP_TEST' = '1'; 'S3AIR_NETPLAY_TEST_REJOIN_DELAY' = '40' })
+					[void](Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'join'; 'S3AIR_LOBBY_CODE' = $r11Code; 'S3AIR_LOGNAME' = '_rf2'; 'S3AIR_CHARACTER' = 'sonic'; 'S3AIR_NETPLAY_LOBBY_DROP_TEST' = '1'; 'S3AIR_NETPLAY_TEST_REJOIN_DELAY' = '40' })
 					$r11Lines = { @((Read-SharedText (Join-Path $appdata 'online_log_rf2.txt')) -split "`r?`n" | Where-Object { $_ -match '^\[friend\].* state=5 ' }) }
 					$r11Playing = Wait-Until { @(& $r11Lines).Count -gt 0 } 180
 					if ($r11Playing) { Start-Sleep -Seconds 25 }
@@ -2530,7 +2607,7 @@ public class RelayFlood
 					$iCode = New-SessionCode
 					[void](Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'hostlan'; 'S3AIR_LOBBY_CODE' = $iCode; 'S3AIR_LOGNAME' = '_ihost'; 'S3AIR_LOBBY_AUTOSTART' = '8'; 'S3AIR_LOBBY_AUTOGAME' = '0x0100'; 'S3AIR_SHOT_DIR' = $viewDirs.host })
 					Start-Sleep -Seconds 8
-					[void](Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'join'; 'S3AIR_LOBBY_CODE' = $iCode; 'S3AIR_LOGNAME' = '_ifriend'; 'S3AIR_LOBBY_AUTOREADY' = '1'; 'S3AIR_NETPLAY_TEST_INPUT' = '0x0008'; 'S3AIR_SHOT_DIR' = $viewDirs.friend })
+					[void](Start-GameProcess @{ 'S3AIR_LOBBY_OPEN' = 'join'; 'S3AIR_LOBBY_CODE' = $iCode; 'S3AIR_LOGNAME' = '_ifriend'; 'S3AIR_NETPLAY_TEST_INPUT' = '0x0008'; 'S3AIR_SHOT_DIR' = $viewDirs.friend })
 					$iPlaying = Wait-Until { (Read-SharedText (Join-Path $appdata 'online_log_ifriend.txt')) -match '(?m)^\[friend\].* state=5 .* mode=0c ' } 120
 					if ($iPlaying) { Start-Sleep -Seconds 12 }
 					foreach ($role in 'host', 'friend') { Set-Content -LiteralPath (Join-Path $viewDirs[$role] 'shot.request') -Value 'view' -Encoding ascii -NoNewline }

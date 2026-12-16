@@ -11,6 +11,9 @@ function void RenderHUD()
 	{
 		u16 savedRings = ring_counter
 		u32 savedScore = player.score
+		u8 savedLives = lives_counter
+		if (DropIn.role() >= 2 && DropIn.ownLives())
+			lives_counter = DropIn.livesOf(DropIn.role() - 1)
 		if (DropIn.role() >= 3)
 		{
 			ring_counter = DropIn.partyRings(DropIn.role() - 1)
@@ -24,6 +27,7 @@ function void RenderHUD()
 		base.RenderHUD()
 		ring_counter = savedRings
 		player.score = savedScore
+		lives_counter = savedLives
 		for (u8 index = 0; index < 4; ++index)
 		{
 			if (index < 2 || DropIn.partyPlayer(index) != 0)
@@ -41,7 +45,11 @@ function void RenderHUD()
 		DropIn.swapRings()
 		DropIn.swapScore()
 	}
+	u8 ownLivesBackup = lives_counter		// the friend sees its own lives (drawing only)
+	if (showPlayer2 && DropIn.ownLives())
+		lives_counter = dropin.lives2
 	base.RenderHUD()
+	lives_counter = ownLivesBackup
 	if (showPlayer2)
 	{
 		DropIn.swapRings()
