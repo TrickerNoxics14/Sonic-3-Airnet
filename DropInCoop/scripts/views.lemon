@@ -1,0 +1,160 @@
+//# script-feature-level(2)
+
+// Drop-In Co-op: a camera for each player online (players 2, 3 and 4).
+//
+// The game has camera variables for two players only. Player 2's camera (see "friendview.lemon") runs on them; the cameras of players 3 and 4 run on the very same
+// variables, one after the other: the state of the view of player 3 or 4 is loaded into the "player 2" variables, the game's own camera code runs for that player,
+// and the state is stored again (and player 2's own is put back) before anything else looks at the variables. So the code that deals with "player 2's view"
+// serves every player; "DropIn.viewPlayer()" says which player it is working for.
+//
+// A view has a number ("slot"): 1 = player 2, 2 = player 3, 3 = player 4. Slot 1 is what the game's player 2 variables hold when no other view is loaded.
+// The state of the views of slots 2 and 3 lies in shared memory. Every computer runs the same camera code, so this state is the same everywhere.
+
+constant u32 DropIn.VIEW_STORE = 0x8f3000		// One block of 0x40 bytes for each of the slots 2 and 3
+constant u32 DropIn.VIEW_BACKUP = 0x8f3100		// Player 2's own state, while the view of another player is loaded
+
+// Layout of a block
+constant u32 DropIn.VIEW_DELTAS = 0x00			// 4 bytes of 0xffffee04 (the last movement of the camera)
+constant u32 DropIn.VIEW_BOUNDS = 0x04			// 8 bytes of 0xffffee1c (the borders the camera moves in)
+constant u32 DropIn.VIEW_LOCK = 0x0c			// 2 bytes of 0xffffee28 (the camera lock time)
+constant u32 DropIn.VIEW_POSITION = 0x10		// 24 bytes of 0xffffee60 (camera, foreground and background positions)
+constant u32 DropIn.VIEW_BOTTOM = 0x28			// dropin.bottom2
+constant u32 DropIn.VIEW_PANNING = 0x2a			// dropin.panning2
+constant u32 DropIn.VIEW_FLAGS = 0x2c			// bit 0 "initialized", bit 1 "frozen"
+
+global bool dropin.camera2_following					// The view follows a teammate, because its own player is out (bit 2 of the flags of a block)
+global u32 dropin.view_player					// The player whose view is loaded in the player 2 variables right now (0: player 2)
+global bool dropin.views						// Every player has a view of their own (without it, three or four players share one camera)
+
+
+function u32 DropIn.viewPlayer()
+{
+	return dropin.view_player != 0 ? dropin.view_player : u32(DropIn.P2)
+}
+
+function u32 DropIn.viewBlock(u8 slot)
+{
+	return DropIn.VIEW_STORE + (slot - 2) * 0x40
+}
+
+// The player of a view slot (0: there is none)
+function u32 DropIn.viewSlotPlayer(u8 slot)
+{
+	if (slot == 1)
+		return DropIn.P2
+	return DropIn.partyPlayer(slot)
+}
+
+function void DropIn.storeViewState(u32 block)
+{
+	copyMemory(block + DropIn.VIEW_DELTAS, 0xffffee04, 4)
+	copyMemory(block + DropIn.VIEW_BOUNDS, 0xffffee1c, 8)
+	copyMemory(block + DropIn.VIEW_LOCK, 0xffffee28, 2)
+	copyMemory(block + DropIn.VIEW_POSITION, 0xffffee60, 24)
+	u16[block + DropIn.VIEW_BOTTOM] = dropin.bottom2
+	s16[block + DropIn.VIEW_PANNING] = dropin.panning2
+	u8[block + DropIn.VIEW_FLAGS] = (dropin.camera2_initialized ? 1 : 0) | (dropin.camera2_frozen ? 2 : 0) | (dropin.camera2_following ? 4 : 0)
+}
+
+function void DropIn.loadViewState(u32 block)
+{
+	copyMemory(0xffffee04, block + DropIn.VIEW_DELTAS, 4)
+	copyMemory(0xffffee1c, block + DropIn.VIEW_BOUNDS, 8)
+	copyMemory(0xffffee28, block + DropIn.VIEW_LOCK, 2)
+	copyMemory(0xffffee60, block + DropIn.VIEW_POSITION, 24)
+	dropin.bottom2 = u16[block + DropIn.VIEW_BOTTOM]
+	dropin.panning2 = s16[block + DropIn.VIEW_PANNING]
+	dropin.camera2_initialized = (u8[block + DropIn.VIEW_FLAGS] & 1) != 0
+	dropin.camera2_frozen = (u8[block + DropIn.VIEW_FLAGS] & 2) != 0
+	dropin.camera2_following = (u8[block + DropIn.VIEW_FLAGS] & 4) != 0
+}
+
+// Loads the view of slot 2 or 3 in place of player 2's; "DropIn.leaveView" puts everything back
+function void DropIn.enterView(u8 slot)
+{
+	DropIn.storeViewState(DropIn.VIEW_BACKUP)
+	DropIn.loadViewState(DropIn.viewBlock(slot))
+	dropin.view_player = DropIn.viewSlotPlayer(slot)
+}
+
+function void DropIn.leaveView(u8 slot)
+{
+	DropIn.storeViewState(DropIn.viewBlock(slot))
+	DropIn.loadViewState(DropIn.VIEW_BACKUP)
+	dropin.view_player = 0
+}
+
+// Is the player of this slot playing (not dead, out or respawning)?
+function bool DropIn.isViewPlayerActive(u8 slot, u32 player)
+{
+	if (slot == 1)
+		return DropIn.isPlayer2Active()
+	return u8[player + 5] < base_state.DIED && !DropIn.isOut(slot)
+}
+
+
+// Runs the camera of one view slot (its state is loaded for the duration)
+function void DropIn.updateViewCamera(u8 slot)
+{
+	u32 player = DropIn.viewSlotPlayer(slot)
+	if (player == 0)
+		return
+	if (slot >= 2)
+		DropIn.enterView(slot)
+
+	// Out of lives and watching: the camera goes along with a teammate
+	u32 target = player
+	bool active = DropIn.isViewPlayerActive(slot, player)
+	bool following = false
+	if (!active && slot >= 2 && DropIn.isOut(slot))
+	{
+		u8 mate = DropIn.aliveTeammate(slot)
+		if (mate != 0xff)
+		{
+			target = DropIn.teamPlayer(mate)
+			following = true
+		}
+	}
+
+	if (!active && !following)
+	{
+		// Dead or respawning: the camera stays where it is, and starts again at the player once it is back
+		dropin.camera2_frozen = true
+	}
+	else
+	{
+		if (dropin.camera2_frozen || (dropin.camera2_following && !following))
+		{
+			dropin.camera2_frozen = false
+			dropin.camera2_initialized = false
+			dropin.panning2 = 0
+		}
+		dropin.camera2_following = following
+		dropin.view_player = target
+		u32 backupA0 = A0
+		DropIn.updateCamera2()
+		A0 = backupA0
+		dropin.view_player = (slot >= 2) ? player : 0
+	}
+
+	if (slot >= 2)
+		DropIn.leaveView(slot)
+}
+
+// The cameras of players 2, 3 and 4 that the shared camera of three or four players does not run
+function void DropIn.updateExtraCameras()
+{
+	for (u8 slot = 1; slot < 4; ++slot)
+		DropIn.updateViewCamera(slot)
+}
+
+// Where the camera of a view slot is (the left and top border of the screen)
+function u16 DropIn.viewCameraX(u8 slot)
+{
+	return slot == 1 ? camera.position.x.u16.player2 : u16[DropIn.viewBlock(slot) + DropIn.VIEW_POSITION]
+}
+
+function u16 DropIn.viewCameraY(u8 slot)
+{
+	return slot == 1 ? camera.position.y.u16.player2 : u16[DropIn.viewBlock(slot) + DropIn.VIEW_POSITION + 4]
+}

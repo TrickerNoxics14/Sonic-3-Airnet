@@ -12,6 +12,7 @@ include coop2
 include boss2
 include teamwork
 include lives
+include views
 include party
 include tailsactor
 include charpick

@@ -189,7 +189,7 @@ function u16 DropIn.getBottomTarget2()
 			if (x <= u16(entry))
 			{
 				// Additional check for the area at the first Giant Ring
-				if (address == 0x01c612 && u16[DropIn.P2 + 0x10] >= 0x1b80)
+				if (address == 0x01c612 && u16[DropIn.viewPlayer() + 0x10] >= 0x1b80)
 					continue
 				break
 			}
@@ -210,7 +210,7 @@ function void DropIn.updateBounds2()
 	else if (target > dropin.bottom2)
 	{
 		u16 speed = 2
-		if (camera.position.y.u16.player2 + 8 >= dropin.bottom2 && (u8[DropIn.P2 + 0x2a] & char.flag.IN_AIR))
+		if (camera.position.y.u16.player2 + 8 >= dropin.bottom2 && (u8[DropIn.viewPlayer() + 0x2a] & char.flag.IN_AIR))
 			speed = 8
 		u16 raised = dropin.bottom2 + speed
 		dropin.bottom2 = (raised < target) ? raised : target
@@ -240,8 +240,8 @@ function void DropIn.initCamera2()
 	s16 top = s16(level.vertical_wrap)
 	s16 bottom = max(top, s16(dropin.bottom2))
 
-	s16 x = clamp(s16(u16[DropIn.P2 + 0x10]) - s16(getScreenWidth() / 2 - 8), left, right)
-	s16 y = clamp(s16(u16[DropIn.P2 + 0x14]) - 0x30, top, bottom)
+	s16 x = clamp(s16(u16[DropIn.viewPlayer() + 0x10]) - s16(getScreenWidth() / 2 - 8), left, right)
+	s16 y = clamp(s16(u16[DropIn.viewPlayer() + 0x14]) - 0x30, top, bottom)
 	camera.position.x.player2 = u32(u16(x)) << 16
 	camera.position.y.player2 = u32(u16(y)) << 16
 	camera.locktime.player2 = 0
@@ -268,7 +268,7 @@ function void DropIn.updateCamera2()
 	// for player 1 (and for player 2 in Competition mode). Without it, the camera would jump to a random place, so this is not used for player 2.
 	camera.locktime.player2 = 0
 
-	A0 = DropIn.P2
+	A0 = DropIn.viewPlayer()
 	A1 = 0xffffee60
 	A2 = 0xffffee1c
 	A4 = 0xffffee04
@@ -277,7 +277,7 @@ function void DropIn.updateCamera2()
 	UpdateCameraPositionX()
 	dropin.panning2 = currentCameraPanning
 
-	A0 = DropIn.P2
+	A0 = DropIn.viewPlayer()
 	A1 = 0xffffee64
 	A2 = 0xffffee1c
 	A4 = 0xffffee06
@@ -370,6 +370,10 @@ function void UpdateCamera()
 		DropIn.showPlayer1Death(death)
 		u16[DropIn.P1 + 0x10] = savedX
 		u16[DropIn.P1 + 0x14] = savedY
+		// The cameras of the views of players 2, 3 and 4 run as well (see "views.lemon"), whether they are shown or not
+		u32 backupA0 = A0
+		DropIn.updateExtraCameras()
+		A0 = backupA0
 		return
 	}
 	DropIn.updateFriendViewState()
