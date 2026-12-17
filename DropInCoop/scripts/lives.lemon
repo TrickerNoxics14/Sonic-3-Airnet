@@ -135,10 +135,16 @@ function bool DropIn.handleDeath(u8 index)
 			char.base_state = base_state.INACTIVE
 			char.spindash_charge = 0		// no restart countdown
 			down = 0
+			if (index == 0)
+				DropIn.endDrowning()
 		}
 	}
 	if (down >= DropIn.DOWN_FRAMES && DropIn.tryReturn(index, A0, down))
+	{
 		down = 0
+		if (index == 0)
+			DropIn.endDrowning()
+	}
 	if (index == 0)
 		dropin.down1 = down
 	else
@@ -191,9 +197,117 @@ function void DropIn.updateLives()
 		u32[player + 0x10] = u32[anchor + 0x10]
 		u32[player + 0x14] = u32[anchor + 0x14]
 		u16[player + 0x46] = u16[anchor + 0x46]
+		// ... and counts as standing when the teammate does: the end of an act waits for player 1 to be on the ground
+		u8[player + 0x2a] = (u8[player + 0x2a] & ~u8(char.flag.IN_AIR)) | (u8[anchor + 0x2a] & char.flag.IN_AIR)
+		u16[player + 0x1c] = u16[anchor + 0x1c]		// (the camera follows faster down a slope when this is high)
 		if (index == 0)
-			player1.camera_lock = 0
+		{
+			if (player1.camera_lock == 1)		// (the lock that dying sets; level scripts lock with 0xff)
+				player1.camera_lock = 0
+		}
 		else
-			player2.camera_lock = 0
+		{
+			if (player2.camera_lock == 1)
+				player2.camera_lock = 0
+		}
 	}
+}
+
+
+// --- Player 1's death must not stop the level for everybody else ---
+// The game assumes that a dead player 1 means the level is about to start again, and holds everything still until then. With lives of their own the others play
+// on, so each of those parts is told to carry on (or is shown a living player 1 while it runs).
+
+function bool DropIn.levelGoesOn()
+{
+	return DropIn.ownLives() && global.time_over == 0 && u8[DropIn.P1 + 5] >= base_state.DIED && DropIn.aliveTeammate(0) != 0xff
+}
+
+// Lets a piece of the game that waits for player 1 run; returns what "DropIn.showPlayer1Death" needs afterwards
+function u8 DropIn.hidePlayer1Death()
+{
+	if (!DropIn.levelGoesOn())
+		return 0
+	u8 state = u8[DropIn.P1 + 5]
+	u8[DropIn.P1 + 5] = base_state.NORMAL
+	return state
+}
+
+function void DropIn.showPlayer1Death(u8 state)
+{
+	if (state != 0 && u8[DropIn.P1 + 5] == base_state.NORMAL)
+		u8[DropIn.P1 + 5] = state
+}
+
+// Player 1 drowning stops the camera and the water until the level starts again
+function void DropIn.endDrowning()
+{
+	if (u8[0xffffee30] == 1)
+		u8[0xffffee30] = 0
+}
+
+// The 90 slots with the level's enemies, platforms and so on (and players 3 and 4): the game only draws them while player 1 is dead
+//# address-hook(0x01ab1a) end(0x01ab30)
+function void updateGameObjectLoopRenderOnly()
+{
+	if (DropIn.levelGoesOn())
+		updateGameObjectLoop()
+	else
+		base.updateGameObjectLoopRenderOnly()
+}
+
+// The timing that swinging and floating platforms move by
+//# address-hook(0x00773c) end(0x007790)
+function void UpdateOscillatingNumbers()
+{
+	u8 state = DropIn.hidePlayer1Death()
+	base.UpdateOscillatingNumbers()
+	DropIn.showPlayer1Death(state)
+}
+
+// Levels that scroll or rise by themselves
+//# address-hook(0x04f33c) end(0x04f34c)
+function void UpdateSpecialScrolling()
+{
+	u8 state = DropIn.hidePlayer1Death()
+	base.UpdateSpecialScrolling()
+	DropIn.showPlayer1Death(state)
+}
+
+// Moving water (the rest of the water update must keep seeing the dead player, so only its held part is done here)
+//# address-hook(0x006c34) end(0x006ca0)
+function void UpdateWater()
+{
+	if (level.water_present && DropIn.levelGoesOn())		// (also while player 1 is still drowning)
+	{
+		fn006f4a()
+		UpdateWaterSurfaceLevel()
+	}
+	base.UpdateWater()
+}
+
+// The egg capsule at the end of an act
+//# address-hook(0x0868f8) end(0x086930)
+function void fn0868f8()
+{
+	u8 state = DropIn.hidePlayer1Death()
+	base.fn0868f8()
+	DropIn.showPlayer1Death(state)
+}
+
+//# address-hook(0x086984) end(0x0869c4)
+function void fn086984()
+{
+	u8 state = DropIn.hidePlayer1Death()
+	base.fn086984()
+	DropIn.showPlayer1Death(state)
+}
+
+// The end of Launch Base 2 waits the same way
+//# address-hook(0x072b46) end(0x072b94)
+function void fn072b46()
+{
+	u8 state = DropIn.hidePlayer1Death()
+	base.fn072b46()
+	DropIn.showPlayer1Death(state)
 }

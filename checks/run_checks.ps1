@@ -1965,9 +1965,9 @@ public class RelayFlood
 					}
 					Add-Result ($id + 'a') 'Tails host: on both computers player 1 is Tails and player 2 is there as the picked character (and still is much later)' ($k5.JoinedOk -and $allExpected) ($detail -join ' | ')
 					Add-Result ($id + 'b') 'Tails host: the tails belong to player 1, the friend has a view of its own, and player 2 is steered by the friend (walks ahead)' $driven ($tailsDetail -join ' | ')
-					$wanted = @{ life1 = 'alive 1 restarted 0 took 1 0'; life2 = 'alive 1 restarted 0 took 0 1'; life3 = 'out 1 restarted 0 p1 1'; life4 = 'restarted 1 p1 1 p2 1' }
-					$names = @{ life1 = 'Player 1 dies: comes back without restarting the level and loses one life of their own'; life2 = 'Player 2 dies: comes back and loses one life of their own'; life3 = 'Player 2 spends the last life: watches, nothing restarts'; life4 = 'When nobody is left the level starts again and both play' }
-					foreach ($step in @('life1', 'life2', 'life3', 'life4'))
+					$wanted = @{ p1view = 'view 1 ticks 1'; life1 = 'alive 1 restarted 0 took 1 0'; life2 = 'alive 1 restarted 0 took 0 1'; life3 = 'out 1 restarted 0 p1 1'; life4 = 'restarted 1 p1 1 p2 1' }
+					$names = @{ p1view = 'While player 1 is dead, player 2 keeps a screen of their own and the level keeps moving'; life1 = 'Player 1 dies: comes back without restarting the level and loses one life of their own'; life2 = 'Player 2 dies: comes back and loses one life of their own'; life3 = 'Player 2 spends the last life: watches, nothing restarts'; life4 = 'When nobody is left the level starts again and both play' }
+					foreach ($step in @('p1view', 'life1', 'life2', 'life3', 'life4'))
 					{
 						$got = @(foreach ($key in @('host', 'f1')) { $line = Get-KReports $t[$key] ('charpick ' + $step); $(if ($line.Count -ge 1) { $line[0] } else { 'no report' }) })
 						Add-Result ($id + '-' + $step) $names[$step] (@($got | Where-Object { $_ -ne $wanted[$step] }).Count -eq 0) ($got -join ' | ')
@@ -2040,7 +2040,7 @@ public class RelayFlood
 				if (Run-K 'K7') {
 				try
 				{
-					$k7 = Invoke-KScenario 'K7' $false @{ host = 'tails'; f1 = 'tails'; f2 = 'tails'; f3 = 'tails' } $false '0x0001' 3 @{} @('128', '136', '132') 'charpick spikes'
+					$k7 = Invoke-KScenario 'K7' $false @{ host = 'tails'; f1 = 'tails'; f2 = 'tails'; f3 = 'tails' } $false '0x0001' 3 @{} @('128', '136', '132') 'charpick p1out'
 					$t = $k7.Texts
 					$expected = 'picks 0001 0001 0001 0001 bodies 1 1 1 1 p2actor 1 p2x 0 x3 0 x4 0 second 1 chars 2 party 4 p2dust 1'
 					$all = $true; $detail = @()
@@ -2051,7 +2051,7 @@ public class RelayFlood
 						$detail += ($key + ': ' + $(if ($b.Count -ge 1) { $b[0] } else { 'no report' }))
 					}
 					Add-Result 'K7a' 'Four players, all Tails, on every computer' ($k7.JoinedOk -and $all) ($detail -join ' | ')
-					foreach ($more in @(@('party1', 'carry 1 hangs 1 by3 1', 'Player 3 (Tails) carries player 1'), @('party2', 'alive 1 restarted 0 took 0 1 let go 1', 'Player 3 dies: lets go, comes back and loses a life of their own'), @('party3', 'out 1 restarted 0 p1 1 p3 1', 'Player 4 spends the last life: watches, nothing restarts'), @('spring', 'p2 1 p3 1', 'A level spring launches player 3 as it launches player 2'), @('spikes', 'p2 1 p3 1', 'Level spikes hurt player 3 as they hurt player 2')))
+					foreach ($more in @(@('party1', 'carry 1 hangs 1 by3 1', 'Player 3 (Tails) carries player 1'), @('party2', 'alive 1 restarted 0 took 0 1 let go 1', 'Player 3 dies: lets go, comes back and loses a life of their own'), @('party3', 'out 1 restarted 0 p1 1 p3 1', 'Player 4 spends the last life: watches, nothing restarts'), @('spring', 'p2 1 p3 1', 'A level spring launches player 3 as it launches player 2'), @('spikes', 'p2 1 p3 1', 'Level spikes hurt player 3 as they hurt player 2'), @('p1dead', 'dead 1 ticks 1 moving 1 pulled 0', 'Player 1 dies: the level keeps moving for everybody else, and nobody is dragged to another player'), @('p1out', 'out 1 ticks 1 moving 1 p3 1 restarted 0', 'Player 1 spends the last life: the level keeps running for the others')))
 					{
 						$got = @(foreach ($key in @('host', 'f1', 'f2', 'f3')) { $line = Get-KReports $t[$key] ('charpick ' + $more[0]); $(if ($line.Count -ge 1) { $line[0] } else { 'no report' }) })
 						Add-Result ('K7-' + $more[0]) $more[2] (@($got | Where-Object { $_ -ne $more[1] }).Count -eq 0) ($got -join ' | ')

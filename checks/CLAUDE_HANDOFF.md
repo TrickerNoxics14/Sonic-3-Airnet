@@ -1164,3 +1164,15 @@ Nothing committed, pushed or published. The live web page and release v1.3.5 sti
 - Internet: S3AIR_CHECK_INTERNET=1 runs the K scenarios over the public relay (private lobby, code, relay only). K5+K7 20/20. Ping ~255 ms between two games on this PC through the relay; friends' input delay 15-17 frames.
 - Level gimmicks, stage 3 started: springs (all kinds) and spikes react to players 3 and 4 (DropInCoop/scripts/party_gimmicks.lemon, K7-spring/spikes, failed without it). Still players 1 and 2 only: buttons, breakable floors/walls, bumpers, collapsing things and every zone-specific gimmick (about 280 two-player places in 130 object scripts).
 - Verified on this code: K1,K5,K7 with 100 ms lag + 5% loss 27/27; K7,K8 13/13 (K9 passed in the run before the joystick change); I,N,R11 16/16; local F,P 69/71 (A3/A5 = old release zip). Browser build not rebuilt since the gimmick change.
+
+## 2026-12-16 (later): release stopped, level freeze on player 1's death, own screens started
+
+- The owner stopped the 1.5.0 release before anything was published (tag, push and Pages untouched). Do not release without a new yes.
+- Found: the game only drew the 90 level object slots while player 1 was dead, so with own lives everybody's enemies and platforms (and players 3/4) froze,
+  for good once player 1 was out. Fixed in `DropInCoop/scripts/lives.lemon` (end of file) and `friendview.lemon`; checks K5-p1view, K7-p1dead, K7-p1out.
+  Not covered: time over, pause-menu restart while player 1 is out, level events that wait for player 1 to walk to a spot.
+- Own screens for players 3/4: plan and study results in `docs/superpowers/plans/2026-12-16-own-screens-players-3-4.md` (object limit 90 -> 145 by moving the
+  Kosinski buffer; per-act object counts).
+- The owner allowed agents and workflows again (read-only; only the main session runs the game).
+- After stopping a check run by force, restore from `checks/.run-recovery.json` and delete `testhooks.enabled`, or let the next run do it. The recovery
+  write drops the BOM of a tracked config.json.

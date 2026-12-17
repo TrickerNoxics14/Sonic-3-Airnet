@@ -22,6 +22,9 @@ global u16 charpick.post_x
 global u8 charpick.hit2				// Level gimmicks (four players): did player 2 / player 3 react to it
 global u8 charpick.hit3
 global u32 charpick.report_g
+global u32 charpick.ticks				// Updates of a level object of the harness's own: does the world still move?
+global u32 charpick.ticks0
+global u32 charpick.osc0
 global u8 charpick.step				// The death steps: 1 player 1 dies, 2 player 2 dies, 3 player 2 spends the last life, 4 player 1 dies with nobody else left
 global u32 charpick.step_frame
 global u32 charpick.step_levelframe
@@ -152,6 +155,11 @@ function void CharPick.place(u32 player, u16 px, u16 py)
 	char.double_jump_state = 0
 	popAll()
 }
+//# address-hook(0x3f2f00)
+function void CharPick.tick()
+{
+	++charpick.ticks
+}
 function void CharPick.beginMore(u8 step, u32 player)
 {
 	charpick.more = step
@@ -253,8 +261,21 @@ function void UpdateGameObjects()
 		bool restarted = level.framecounter < charpick.step_levelframe
 		if (charpick.step == 0)
 		{
+			pushAll()
+			if (allocDynamicObjectStd())
+				u32[A1] = addressof(CharPick.tick)
+			popAll()
 			lives_counter = 5
 			CharPick.beginStep(1, DropIn.P1)
+		}
+		else if (charpick.step == 1 && charpick.frame == charpick.step_frame + 30)
+		{
+			charpick.ticks0 = charpick.ticks
+		}
+		else if (charpick.step == 1 && charpick.frame == charpick.step_frame + 75)
+		{
+			// Player 1 is still dead here: player 2's own screen and the level's objects go on
+			Checks.report("charpick p1view", 1, stringformat("view %d ticks %d", dropin.friend_view ? 1 : 0, (charpick.ticks - charpick.ticks0) >= 20 ? 1 : 0))
 		}
 		else if (charpick.step == 1 && charpick.frame >= charpick.step_frame + 400)
 		{
@@ -421,6 +442,35 @@ function void UpdateGameObjects()
 			{
 				charpick.more = 8
 				Checks.report("charpick spikes", 1, stringformat("p2 %d p3 %d", charpick.hit2, charpick.hit3))
+			}
+		}
+		else if (charpick.more == 8 && charpick.frame >= charpick.more_frame + 180)
+		{
+			// Player 1 spends the last life while players 2 and 3 play on: the level has to keep moving for them
+			pushAll()
+			if (allocDynamicObjectStd())
+				u32[A1] = addressof(CharPick.tick)
+			popAll()
+			lives_counter = 1
+			CharPick.beginMore(9, DropIn.P1)
+		}
+		else if (charpick.more == 9)
+		{
+			u32 since = charpick.frame - charpick.more_frame
+			if (since == 20 || since == 320)
+			{
+				charpick.ticks0 = charpick.ticks
+				charpick.osc0 = u32[0xfffffe70]
+				u8[third + 0x34] = 0		// (bringing a player back to a teammate leaves this invulnerability timer running)
+			}
+			else if (since == 60)
+			{
+				Checks.report("charpick p1dead", 1, stringformat("dead %d ticks %d moving %d pulled %d", u8[DropIn.P1 + 5] == base_state.DIED ? 1 : 0, (charpick.ticks - charpick.ticks0) >= 20 ? 1 : 0, u32[0xfffffe70] != charpick.osc0 ? 1 : 0, u8[third + 0x34] != 0 ? 1 : 0))
+			}
+			else if (since == 360)
+			{
+				charpick.more = 10
+				Checks.report("charpick p1out", 1, stringformat("out %d ticks %d moving %d p3 %d restarted %d", u8[DropIn.P1 + 5] == base_state.INACTIVE ? 1 : 0, (charpick.ticks - charpick.ticks0) >= 20 ? 1 : 0, u32[0xfffffe70] != charpick.osc0 ? 1 : 0, u8[third + 5] == base_state.NORMAL ? 1 : 0, level.framecounter < charpick.more_levelframe ? 1 : 0))
 			}
 		}
 	}

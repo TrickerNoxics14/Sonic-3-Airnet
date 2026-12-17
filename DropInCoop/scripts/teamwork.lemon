@@ -496,7 +496,9 @@ function void Character.CheckDiedStateEnd()
 	if (DropIn.ownLives() && dropin.joined && global.time_over == 0 && (A0 == DropIn.P1 || A0 == DropIn.P2))
 	{
 		// Online everybody's death is their own (lives.lemon)
-		if (offscreen && DropIn.handleDeath(A0 == DropIn.P1 ? 0 : 1))
+		// (once the wait has begun it goes on: the camera moves on with the others and may bring the body back into view)
+		bool waiting = (A0 == DropIn.P1 ? dropin.down1 : dropin.down2) > 0
+		if ((offscreen || waiting) && DropIn.handleDeath(A0 == DropIn.P1 ? 0 : 1))
 			return
 		base.Character.CheckDiedStateEnd()
 		return

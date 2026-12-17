@@ -368,9 +368,13 @@ function void DropIn.partyActorUpdate()
 		dropin.dead3 = 0
 	else
 		dropin.dead4 = 0
+	// (while player 1 is dead or out, the camera follows a teammate: that one counts, not the place where player 1 died)
+	u32 focus = DropIn.P1
+	if (DropIn.levelGoesOn())
+		focus = DropIn.teamPlayer(DropIn.aliveTeammate(0))
 	// The shared party camera has one loaded world window. Bring a stranded
 	// player back to an actual grounded teammate, without changing their rings.
-	if (abs(s16(char.position.x.u16 - u16[DropIn.P1 + 0x10])) > getScreenWidth() / 2 - 40 || abs(s16(char.position.y.u16 - u16[DropIn.P1 + 0x14])) > getScreenHeight() / 2 - 32)
+	if (abs(s16(char.position.x.u16 - u16[focus + 0x10])) > getScreenWidth() / 2 - 40 || abs(s16(char.position.y.u16 - u16[focus + 0x14])) > getScreenHeight() / 2 - 32)
 		DropIn.partyRespawn(index, false)
 	u16 pad = control.pad1
 	u16 playerControl = control.player1

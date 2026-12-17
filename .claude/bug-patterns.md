@@ -906,3 +906,10 @@ stored searches to catch new copies early. Keep entries short; edit freely.
 - Search: `grep -rn 'mRangeStart\|recordKeyFrame(0' sonic3air_online_stable_source/Oxygen/oxygenengine/source/oxygen/simulation`
 - Siblings: Simulation.cpp initial keyframe recorded as frame 0 fixed · GameRecorder getFrameInternal / discardFramesAfter not a bug (range-checked)
 - Guard: run_checks R12 with S3AIR_NETPLAY_TEST_JOIN_ON_KEYFRAME
+
+## 2026-12-17 · player1-death-assumed-level-end · lemon
+- Seed: sonic3air scripts/general/update_general.lemon:95 - level object slots only drawn while player 1 is dead
+- Broken assumption: player 1 being dead means the level is about to restart, so everything may stand still (false with lives of their own online)
+- Search: `rg -n "0xffffb000 \+ 0x05\] (<|>=) base_state.DIED|base_state.DIED" sonic3air_online_stable_source/Oxygen/sonic3air/scripts DropInCoop/scripts`
+- Siblings: update_general.lemon:95 object loop fixed (lives.lemon override of updateGameObjectLoopRenderOnly) · maingame.lemon:1661 oscillating numbers fixed (wrapped) · maingame.lemon:2212 special scrolling fixed (wrapped) · level_water.lemon:24 water fixed (override) · level display events (aiz/hcz/mgz/fbz/soz) fixed (UpdateLevelDisplay wrapped) · capsule fn0868f8/fn086984, lbz2 fn072b46 fixed (wrapped) · signpost, ssz (IN_AIR flag of a watching player 1) fixed (flag copied from the teammate) · friendview.lemon friendViewPossible/Paused, shared camera fixed (levelGoesOn) · party.lemon stranded check against player 1 fixed (measured against the followed teammate (found by independent review)) · time over, pause-menu restart, cutscenes that walk player 1 to a spot needs ok (not covered yet)
+- Guard: K5/K6-p1view, K7-p1dead (pulled 0), K7-p1out in checks/run_checks.ps1

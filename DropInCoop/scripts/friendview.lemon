@@ -72,8 +72,8 @@ function bool DropIn.friendViewPossible()
 		return false
 	}
 
-	// Player 1 is dying or drowning: the level restarts soon
-	if (u8[DropIn.P1 + 0x05] >= base_state.DIED || u8[0xffffee30] != 0)
+	// Player 1 is dying or drowning and nobody plays on: the level restarts soon
+	if (!DropIn.levelGoesOn() && (u8[DropIn.P1 + 0x05] >= base_state.DIED || u8[0xffffee30] != 0))
 	{
 		dropin.dbg_reason = 5
 		return false
@@ -85,7 +85,7 @@ function bool DropIn.friendViewPossible()
 function bool DropIn.friendViewPaused()
 {
 	// Player 2 alone not being controllable does not matter here: that happens during regular play too (e.g. on a mushroom)
-	if (player1.camera_lock != 0 || camera.use_forced_target != 0 || player1.control_override != 0)
+	if ((player1.camera_lock != 0 && !(player1.camera_lock == 1 && DropIn.levelGoesOn())) || camera.use_forced_target != 0 || player1.control_override != 0)
 	{
 		dropin.dbg_reason = 3
 		return true
@@ -321,14 +321,21 @@ function void UpdateCamera()
 			DropIn.endFriendView()
 		u16 savedX = u16[DropIn.P1 + 0x10]
 		u16 savedY = u16[DropIn.P1 + 0x14]
-		s32 minX = savedX
-		s32 maxX = savedX
-		s32 minY = savedY
-		s32 maxY = savedY
+		// While player 1 is dead or out and others play on, the camera looks at one of them instead of standing still where player 1 died
+		bool player1Down = DropIn.levelGoesOn()
+		u32 focus = DropIn.P1
+		if (player1Down)
+			focus = DropIn.teamPlayer(DropIn.aliveTeammate(0))		// (not a ternary: with a constant address on one side, Lemon mixes up the types)
+		u16 focusX = u16[focus + 0x10]
+		u16 focusY = u16[focus + 0x14]
+		s32 minX = focusX
+		s32 maxX = focusX
+		s32 minY = focusY
+		s32 maxY = focusY
 		for (u8 index = 1; index < 4; ++index)
 		{
 			u32 player = index == 1 ? DropIn.P2 : DropIn.partyPlayer(index)
-			if (player != 0 && u8[player + 5] < base_state.DIED && (index != 1 || (u8[player + 0x2e] & control_flag.DISABLE_INTERACTION) == 0) && abs(s16(u16[player + 0x10] - savedX)) < getScreenWidth() && abs(s16(u16[player + 0x14] - savedY)) < getScreenHeight())
+			if (player != 0 && u8[player + 5] < base_state.DIED && (index != 1 || (u8[player + 0x2e] & control_flag.DISABLE_INTERACTION) == 0) && abs(s16(u16[player + 0x10] - focusX)) < getScreenWidth() && abs(s16(u16[player + 0x14] - focusY)) < getScreenHeight())
 			{
 				minX = min(minX, u16[player + 0x10])
 				maxX = max(maxX, u16[player + 0x10])
@@ -341,7 +348,24 @@ function void UpdateCamera()
 			u16[DropIn.P1 + 0x10] = (minX + maxX) / 2
 			u16[DropIn.P1 + 0x14] = (minY + maxY) / 2
 		}
+		else if (player1Down)
+		{
+			u16[DropIn.P1 + 0x10] = focusX
+			u16[DropIn.P1 + 0x14] = focusY
+		}
+		u8 death = DropIn.hidePlayer1Death()
+		u8 lock = player1.camera_lock
+		u8 drowning = u8[0xffffee30]
+		if (player1Down)
+		{
+			if (player1.camera_lock == 1)
+				player1.camera_lock = 0
+			u8[0xffffee30] = 0		// (a drowning player 1 stops the camera)
+		}
 		base.UpdateCamera()
+		player1.camera_lock = lock
+		u8[0xffffee30] = drowning
+		DropIn.showPlayer1Death(death)
 		u16[DropIn.P1 + 0x10] = savedX
 		u16[DropIn.P1 + 0x14] = savedY
 		return
@@ -443,10 +467,13 @@ function void DropIn.setupFriendView()
 function void UpdateLevelDisplay()
 {
 	// Player 2's view first: this runs the zone's scrolling code with player 2's camera, the regular update below then does the same for player 1
+	// (the zones hold their level events while player 1 is dead, see "DropIn.hidePlayer1Death")
+	u8 death = DropIn.hidePlayer1Death()
 	if (dropin.friend_view)
 		DropIn.prepareView2()
 
 	base.UpdateLevelDisplay()
+	DropIn.showPlayer1Death(death)
 
 	// The level display update may have just started something this view does not support (e.g. the fire in AIZ 1)
 	if (dropin.friend_view && !DropIn.isScrollingSupported())
