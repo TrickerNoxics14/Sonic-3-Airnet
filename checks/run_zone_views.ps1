@@ -59,7 +59,7 @@ try
 		[IO.File]::WriteAllText($configPath, $text)
 		$logFile = Join-Path $appdata ('logfile' + $logName + '.txt')
 		Remove-Item -LiteralPath $logFile -ErrorAction SilentlyContinue
-		$env:S3AIR_CHECKS = '1'; $env:S3AIR_LOGNAME = $logName; $env:S3AIR_CHECK_CAPTURE_DIR = $outDir; $env:S3AIR_CHECK_CAPTURE_PREFIX = $tag
+		$env:S3AIR_HIDDEN_WINDOW = '1'; $env:S3AIR_CHECKS = '1'; $env:S3AIR_LOGNAME = $logName; $env:S3AIR_CHECK_CAPTURE_DIR = $outDir; $env:S3AIR_CHECK_CAPTURE_PREFIX = $tag
 		$process = Start-Process -FilePath $exe -WorkingDirectory $game -PassThru
 		$log = ''
 		$deadline = (Get-Date).AddSeconds($TimeoutSeconds)

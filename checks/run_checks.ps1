@@ -129,6 +129,7 @@ function Wait-Until([scriptblock]$condition, [int]$seconds)
 function Start-GameProcess([hashtable]$variables)
 {
 	$variables['S3AIR_CHECKS'] = '1'
+	if (-not $env:S3AIR_VISIBLE_WINDOW) { $variables['S3AIR_HIDDEN_WINDOW'] = '1' }		# (no window pops up while the developer works: set S3AIR_VISIBLE_WINDOW=1 to watch)
 	return Start-CheckProcess $exe $game $variables
 }
 

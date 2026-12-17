@@ -383,7 +383,7 @@ async function withNativeGame(env, logName, body) {
 	fs.rmSync(nativeOnlineLog, { force: true });
 	let child;
 	try {
-		child = spawn(exe, [], { cwd: gameDir, env: { ...process.env, S3AIR_CHECKS: '1', S3AIR_LOGNAME: logName, ...env }, stdio: 'ignore' });
+		child = spawn(exe, [], { cwd: gameDir, env: { ...process.env, S3AIR_CHECKS: '1', ...(process.env.S3AIR_VISIBLE_WINDOW ? {} : { S3AIR_HIDDEN_WINDOW: '1' }), S3AIR_LOGNAME: logName, ...env }, stdio: 'ignore' });
 		return await body({
 			readLog: (name) => { try { return fs.readFileSync(path.join(savedata, name), 'utf8'); } catch { return ''; } },
 			onlineLog: () => { try { return fs.readFileSync(nativeOnlineLog, 'utf8'); } catch { return ''; } },		// (the game writes this one to %APPDATA%Sonic3AIR whatever its savedata folder is; the run deletes it afterwards)
@@ -1653,7 +1653,7 @@ async function sessionX(relay) {
 	const relayAddress = `127.0.0.1:${relay.ports.udpPort}`;
 	const children = [];
 	const start = (env, logName) => {
-		const child = spawn(exe, [], { cwd: gameDir, env: { ...process.env, S3AIR_CHECKS: '1', S3AIR_LOGNAME: logName, S3AIR_RELAY: relayAddress, S3AIR_NO_SERVER: '1', ...env }, stdio: 'ignore' });
+		const child = spawn(exe, [], { cwd: gameDir, env: { ...process.env, S3AIR_CHECKS: '1', S3AIR_LOGNAME: logName, S3AIR_RELAY: relayAddress, S3AIR_NO_SERVER: '1', ...(process.env.S3AIR_VISIBLE_WINDOW ? {} : { S3AIR_HIDDEN_WINDOW: '1' }), ...env }, stdio: 'ignore' });
 		children.push(child);
 		return child;
 	};

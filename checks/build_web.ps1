@@ -70,7 +70,11 @@ Copy-Item (Join-Path $oxy "sonic3air\_master_image_template\config.json") (Join-
 Push-Location $air
 & ".\Sonic3AIR.exe" -pack
 # compiled scripts: one start of the game writes saves\scripts.bin (it is stopped as soon as the file exists)
+# (started with a hidden window, so that it does not take the focus from whatever the builder is doing: the test hook marker makes the engine accept the setting, and is removed again)
+Set-Content -LiteralPath (Join-Path $air "testhooks.enabled") -Value "hidden start for the compiled scripts" -Encoding ascii
+$env:S3AIR_HIDDEN_WINDOW = "1"
 $p = Start-Process ".\Sonic3AIR.exe" -PassThru
+Remove-Item Env:S3AIR_HIDDEN_WINDOW
 $t = 0
 while (-not (Test-Path "saves\scripts.bin") -and $t -lt 90) { Start-Sleep 1; $t++ }
 Start-Sleep 2

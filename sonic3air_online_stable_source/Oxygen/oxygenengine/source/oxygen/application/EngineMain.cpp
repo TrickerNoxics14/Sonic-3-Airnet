@@ -794,6 +794,10 @@ bool EngineMain::createWindow()
 			}
 		}
 
+		// Developer test switch: the checks run without a visible window, so that they do not take the focus from whatever the developer is working on
+		if (nullptr != TestHooks::getEnv("S3AIR_HIDDEN_WINDOW"))
+			flags |= SDL_WINDOW_HIDDEN;
+
 		RMX_LOG_INFO("Creating window...");
 		mSDLWindow = SDL_CreateWindow(*videoConfig.mCaption, SDL_WINDOWPOS_CENTERED_DISPLAY(displayIndex), SDL_WINDOWPOS_CENTERED_DISPLAY(displayIndex), videoConfig.mWindowRect.width, videoConfig.mWindowRect.height, flags);
 		if (nullptr == mSDLWindow)
