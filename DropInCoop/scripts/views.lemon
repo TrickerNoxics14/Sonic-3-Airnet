@@ -247,3 +247,36 @@ function void DropIn.updateViewsSwitch()
 		DropIn.resetAllViews()
 	}
 }
+
+
+// --- Ring windows ---
+
+function u8 DropIn.viewOfPlayer(u32 player)
+{
+	for (u8 slot = 1; slot < 4; ++slot)
+	{
+		if (player != 0 && player == DropIn.viewSlotPlayer(slot))
+			return slot
+	}
+	return 0
+}
+
+function bool DropIn.viewRingsValid(u8 slot)
+{
+	return slot == 1 ? dropin.rings2.valid : u8[DropIn.viewBlock(slot) + 0x48] != 0
+}
+
+function u32 DropIn.viewRingsFirst(u8 slot)
+{
+	return slot == 1 ? dropin.rings2.first : u32[DropIn.viewBlock(slot) + 0x4c]
+}
+
+function u32 DropIn.viewRingsLast(u8 slot)
+{
+	return slot == 1 ? dropin.rings2.last : u32[DropIn.viewBlock(slot) + 0x50]
+}
+
+function u16 DropIn.viewRingsFirstState(u8 slot)
+{
+	return slot == 1 ? dropin.rings2.first_state : u16[DropIn.viewBlock(slot) + 0x54]
+}

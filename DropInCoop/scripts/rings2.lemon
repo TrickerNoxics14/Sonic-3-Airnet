@@ -65,8 +65,26 @@ function void UpdateListOfRingsAround()
 	base.UpdateListOfRingsAround()
 
 	// Only for the default (horizontal) ring layout
-	if (dropin.friend_view && rings.update_routine == 0x02)
+	if (rings.update_routine != 0x02)
+		return
+	if (dropin.friend_view)
+	{
 		DropIn.updateRings2()
+	}
+	else if (DropIn.manyViewsActive())
+	{
+		// Three or four players: every view has a ring window of its own
+		for (u8 slot = 1; slot < 4; ++slot)
+		{
+			if (DropIn.viewSlotPlayer(slot) == 0)
+				continue
+			if (slot >= 2)
+				DropIn.enterView(slot)
+			DropIn.updateRings2()
+			if (slot >= 2)
+				DropIn.leaveView(slot)
+		}
+	}
 }
 
 
@@ -124,7 +142,11 @@ function void SonicUpdateRingCollection()
 	if (ownCounter)
 		DropIn.swapRings()
 
-	if (!dropin.friend_view || !dropin.rings2.valid || A0 != DropIn.P2)
+	// A player with a view of their own collects the rings of that view's window
+	u8 view = 0
+	if (dropin.friend_view || DropIn.manyViewsActive())
+		view = DropIn.viewOfPlayer(A0)
+	if (view == 0 || !DropIn.viewRingsValid(view))
 	{
 		base.SonicUpdateRingCollection()
 	}
@@ -134,9 +156,9 @@ function void SonicUpdateRingCollection()
 		u32 backupLast = rings.around.last
 		u16 backupFirstState = rings.around.first.state
 
-		rings.around.first = dropin.rings2.first
-		rings.around.last = dropin.rings2.last
-		rings.around.first.state = dropin.rings2.first_state
+		rings.around.first = DropIn.viewRingsFirst(view)
+		rings.around.last = DropIn.viewRingsLast(view)
+		rings.around.first.state = DropIn.viewRingsFirstState(view)
 
 		base.SonicUpdateRingCollection()
 
