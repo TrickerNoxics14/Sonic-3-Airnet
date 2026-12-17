@@ -1185,3 +1185,18 @@ Nothing committed, pushed or published. The live web page and release v1.3.5 sti
 - Checks: K5/K6-canary (art loads leave 0xffffd000 alone), K7-pool (100 objects at once, chain of 6 behind each other).
 - After editing base game scripts, delete `Oxygen/sonic3air/saves/scripts.bin` before a compile probe (run_checks does it by itself): the engine otherwise uses the old compile.
 - Not done: touch list cap (63), fair share per view, marker cleared when the extension is empty.
+
+## 2026-12-17 (later): own screens for players 2, 3 and 4
+
+- `DropInCoop/scripts/views.lemon` (new): the state of a player's view (camera, bounds, object window, ring window, plane state) is swapped into the game's
+  "player 2" camera variables, so the existing code serves every player (`enterView` / `leaveView`, `dropin.view_player`). Blocks of players 3/4 live in shared
+  memory 0x8f3000 (0x80 bytes each), the backup of player 2's own state at 0x8f3100.
+- With 3-4 players the views follow the same start/stop rules as player 2's own screen (`friendViewPossible`...); otherwise everybody shares one camera as before.
+  `dropin.views` = the views of three or four players are on; `dropin.views_force` forces them (tests only).
+- Every computer runs every view's camera, object window, ring window, scrolling code and sprite pass; only the shown view's planes are drawn and the
+  other passes are clipped away by viewports (render queue layout in `render2.lemon`).
+- Lemon trap found on the way: `const + u8_expression * n` is computed in 8 bits. Cast to u32 (`DropIn.viewBlock`). Anything stored in shared memory at a
+  wrong place that is not 0x8f.... silently writes the game's ROM image; stage N (a late joiner) is what caught it.
+- Checks: K7-auto, K7-cams, K7-camvals, K7-objs, K7-ring, K7-pictures, K7-blocks, K5/K6-p1view, N (join with views on).
+- Not done: the stage-end countdown (plan Task 5b), boss/cutscene handling beyond the existing shared-camera fallback and regroup, time over, web build
+  and web checks with the new scripts, a pass over every zone's scrolling profile with four views, per-view HUD extras.
