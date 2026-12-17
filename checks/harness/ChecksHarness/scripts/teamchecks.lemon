@@ -29,127 +29,11 @@ function void Checks.teamFixture()
 	option.dropin.rescue = 1
 	option.dropin.checkpoints = 1
 	option.dropin.regroup = 1
-	option.dropin.team_moves = 1
-}
-
-function void Checks.testTeamMechanics()
-{
-	u8 oldFeatures = option.dropin.team_features
-	bool moveInputs = DropIn.teamMoveInput(CHARACTER_SONIC) == (CONTROL_RIGHT | CONTROL_X) && DropIn.teamMoveInput(CHARACTER_KNUCKLES) == (CONTROL_DOWN | CONTROL_X) && DropIn.teamMoveInput(CHARACTER_TAILS) == (CONTROL_UP | CONTROL_X)
-	bool moveEdges = DropIn.teamMovePressed(CONTROL_RIGHT | CONTROL_X, 0, CONTROL_RIGHT | CONTROL_X) && !DropIn.teamMovePressed(CONTROL_RIGHT | CONTROL_X, CONTROL_RIGHT | CONTROL_X, CONTROL_RIGHT | CONTROL_X)
-	bool moveSpeeds = DropIn.teamMoveSpeedY(CHARACTER_SONIC) == -0x500 && DropIn.teamMoveSpeedY(CHARACTER_KNUCKLES) == -0x900 && DropIn.teamMoveSpeedY(CHARACTER_TAILS) == -0x900 && DropIn.teamMoveSpeedX(CHARACTER_SONIC, true) == -0x600 && DropIn.teamMoveSpeedX(CHARACTER_KNUCKLES, false) == 0x300 && DropIn.teamMoveSpeedX(CHARACTER_TAILS, false) == 0
-	Checks.report("character move controls", moveInputs && moveEdges && moveSpeeds, stringformat("inputs %d edge-trigger %d velocity profiles %d", moveInputs, moveEdges, moveSpeeds))
-
-	bool goodMonitor = true
-	for (u8 itemType = 1; itemType <= 8; ++itemType)
-		if (itemType != 2)
-			goodMonitor = goodMonitor && DropIn.validSharedMonitor(itemType, u16(DropIn.P1), DropIn.P2)
-	bool badMonitors = !DropIn.validSharedMonitor(0, u16(DropIn.P1), DropIn.P2) && !DropIn.validSharedMonitor(2, u16(DropIn.P1), DropIn.P2) && !DropIn.validSharedMonitor(9, u16(DropIn.P1), DropIn.P2)
-	bool recipients = !DropIn.validSharedMonitor(1, u16(DropIn.P1), 0) && !DropIn.validSharedMonitor(1, u16(DropIn.P1), DropIn.P1)
-	Checks.report("shared power-up eligibility", goodMonitor && badMonitors && recipients, stringformat("positive types %d harmful/unsupported excluded %d invalid recipients excluded %d", goodMonitor, badMonitors, recipients))
-
-	Checks.teamFixture()
-	option.dropin.team_features = 1
-	level.boss_encounter = 1
-	u32 boss = 0xffffb094
-	u8 oldBossHits = u8[boss + 0x29]
-	u8[boss + 0x29] = 5
-	dropin.team_boss_mask = 0
-	dropin.team_boss_window = 0
-	u16 oldCombo = dropin.team_combo
-	u8 oldPhases = dropin.team_boss_phases
-	u8 oldCard = dropin.team_card
-	DropIn.checkBossTeamHit(DropIn.P1, boss, 6)
-	bool firstHitWaits = dropin.team_boss_mask == 1 && dropin.team_boss_phases == oldPhases
-	u8[boss + 0x29] = 4
-	DropIn.checkBossTeamHit(DropIn.P1, boss, 5)
-	bool samePlayerDoesNotCountTwice = dropin.team_boss_phases == oldPhases && dropin.team_boss_mask == 1
-	u8[boss + 0x29] = 3
-	DropIn.checkBossTeamHit(DropIn.P2, boss, 4)
-	bool partnerCompletesPhase = dropin.team_boss_phases == oldPhases + 1 && dropin.team_boss_mask == 0 && dropin.team_boss_window == 0 && dropin.team_combo > oldCombo && dropin.team_card == 9
-	Checks.report("coordinated boss hits", firstHitWaits && samePlayerDoesNotCountTwice && partnerCompletesPhase, stringformat("first waits %d duplicate rejected %d partner completes %d", firstHitWaits, samePlayerDoesNotCountTwice, partnerCompletesPhase))
-	dropin.team_combo = oldCombo
-	dropin.team_boss_phases = oldPhases
-	dropin.team_card = oldCard
-	dropin.team_boss_mask = 0
-	dropin.team_boss_window = 0
-	level.boss_encounter = 0
-	u8[boss + 0x29] = oldBossHits
-	option.dropin.team_features = oldFeatures
-}
-
-function void Checks.testSharedMonitorEffect()
-{
-	pushAll()
-	u16 savedRings1 = ring_counter
-	u16 savedRings2 = ring_counter.player2
-	u16 savedTotalRings1 = player.total_rings
-	u16 savedTotalRings2 = unused.player2.total_rings
-	u8 savedLives = lives_counter
-	u8 savedHudRings = hud.dirty.rings
-	u16 savedBrokenMonitors1 = u16[0xfffffecc]
-	u16 savedBrokenMonitors2 = u16[0xfffffece]
-	u8 savedFeatures = option.dropin.team_features
-	u8 savedCard = dropin.team_card
-	u16 savedCardTimer = dropin.team_card_timer
-	bool sourceCreated = allocDynamicObjectStd()
-	u32 sourceEffect = sourceCreated ? A1 : 0
-	u32 sharedEffect = 0
-	bool recipientApplied = false
-	if (sourceCreated)
-	{
-		zeroMemory(sourceEffect, 0x4a)
-		u32[sourceEffect] = addressof(ItemEffect.BaseUpdate)
-		u8[sourceEffect + 0x20] = 3
-		u16[sourceEffect + 0x10] = 0x7a00
-		u16[sourceEffect + 0x14] = 0x7a00
-		u16[sourceEffect + 0x42] = u16(DropIn.P1)
-		option.dropin.team_features = 1
-		A0 = sourceEffect
-		ItemEffect.Init()
-		for (u32 object = 0xffffb000; object < 0xffffcc00; object += 0x4a)
-		{
-			if (object != sourceEffect && u32[object] == addressof(ItemEffect.BaseUpdate) && u8[object + 0x20] == 3 && u16[object + 0x42] == u16(DropIn.P2) && u16[object + 0x10] == u16[sourceEffect + 0x10] && u16[object + 0x14] == u16[sourceEffect + 0x14])
-			{
-				sharedEffect = object
-				break
-			}
-		}
-		if (sharedEffect != 0)
-		{
-			ring_counter = 11
-			ring_counter.player2 = 23
-			player.total_rings = 0
-			unused.player2.total_rings = 0
-			lives_counter = 3
-			s16[sharedEffect + 0x1a] = 0
-			A0 = sharedEffect
-			ItemEffect.UpdateDefaultInternal()
-			recipientApplied = ring_counter == 11 && ring_counter.player2 == 33 && lives_counter == 3
-		}
-		zeroMemory(sourceEffect, 0x4a)
-		if (sharedEffect != 0)
-			zeroMemory(sharedEffect, 0x4a)
-	}
-	Checks.report("shared monitor effect applied", sourceCreated && sharedEffect != 0 && recipientApplied, stringformat("source allocated %d clone found %d rings P1 %d P2 %d", sourceCreated, sharedEffect != 0, ring_counter, ring_counter.player2))
-	ring_counter = savedRings1
-	ring_counter.player2 = savedRings2
-	player.total_rings = savedTotalRings1
-	unused.player2.total_rings = savedTotalRings2
-	lives_counter = savedLives
-	hud.dirty.rings = savedHudRings
-	u16[0xfffffecc] = savedBrokenMonitors1
-	u16[0xfffffece] = savedBrokenMonitors2
-	option.dropin.team_features = savedFeatures
-	dropin.team_card = savedCard
-	dropin.team_card_timer = savedCardTimer
-	popAll()
 }
 
 function void Checks.testPlayerTwoOpensMonitor()
 {
 	Checks.teamFixture()
-	option.dropin.team_features = 1
 	A0 = DropIn.P2
 	char.state = char.state.ROLLING
 	u32 monitor = 0
@@ -206,8 +90,6 @@ function void Checks.testTeamwork()
 	u16 savedDespawnX = level.despawn_position.x
 	u16 savedCheckpointApparent = checkpoint.zone_act.apparent
 	Checks.teamFixture()
-	Checks.testTeamMechanics()
-	Checks.testSharedMonitorEffect()
 	Checks.testPlayerTwoOpensMonitor()
 	u16 chord = CONTROL_DOWN | CONTROL_Y
 	u16 initialX = u16[DropIn.P1 + 0x10]
@@ -361,22 +243,6 @@ function void Checks.testTeamwork()
 	Checks.report("boss regroup", regrouped && notRepeated, stringformat("regroup %d repeated teleport prevented %d", regrouped, notRepeated))
 
 	Checks.teamFixture()
-	A0 = DropIn.P2
-	A1 = DropIn.P1
-	A2 = addressof(tails.carrying)
-	u16[DropIn.P1 + 0x14] = u16[DropIn.P2 + 0x14] + 0x28
-	u8[DropIn.P1 + 0x2a] = char.flag.IN_AIR
-	u8[DropIn.P1 + 0x3d] = 0
-	control.pad1.state = 0
-	Tails.CheckCatchSonic()
-	bool consent = !tails.carrying
-	control.pad1.state = CONTROL_UP
-	Tails.CheckCatchSonic()
-	bool carried = tails.carrying != 0
-	DropIn.updateTeamworkInputs(0, 0, CONTROL_X)
-	bool released = tails.carrying == 0 && u8[DropIn.P1 + 0x2e] == 0 && tails.catch_timeout == 60
-	Checks.report("team carry", consent && carried && released, stringformat("consent %d carry %d release %d", consent, carried, released))
-
 	for (u32 offset = 0x1e; offset > 0; offset -= 2)
 		u16[0xfffffe2a + offset - 2] = pop()
 	for (u32 offset = 0xde; offset > 0; offset -= 2)

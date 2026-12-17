@@ -297,8 +297,6 @@ function void UpdateGameObjects()
 		option.dropin.require_join = 1
 		option.dropin.p2_hurt = 1
 		option.dropin.idle_seconds = 0
-		System.setGlobalVariableValueByName("option.dropin.team_features", 1)
-		System.setGlobalVariableValueByName("option.dropin.team_moves", 1)
 	}
 	if (global.characters == CHARS_TAILS_ALONE && charpick.report_c != 0 && charpick.report_g == 0 && charpick.report_f != 0)
 		control.pad1 = 0x0100
@@ -693,7 +691,7 @@ function void UpdateGameObjects()
 		}
 		else if (charpick.more == 8 && charpick.scene == 2 && charpick.frame == charpick.scene_frame + 20)
 		{
-			charpick.boss_card = (dropin.team_card == 11 && dropin.team_card_timer > 0) ? 1 : 0
+			charpick.boss_card = (dropin.notice == 1 && dropin.notice_timer > 0) ? 1 : 0
 		}
 		else if (charpick.more == 8 && charpick.scene == 2 && charpick.frame >= charpick.scene_frame + 240)
 		{
@@ -724,7 +722,7 @@ function void UpdateGameObjects()
 		}
 		else if (charpick.more == 8 && charpick.scene == 5 && charpick.frame == charpick.scene_frame + 100)
 		{
-			charpick.cut_card = (dropin.team_card == 11 && dropin.team_card_timer > 0) ? 1 : 0
+			charpick.cut_card = (dropin.notice == 1 && dropin.notice_timer > 0) ? 1 : 0
 		}
 		else if (charpick.more == 8 && charpick.scene == 5 && charpick.frame >= charpick.scene_frame + 300)
 		{

@@ -130,8 +130,7 @@ function void DropIn.endFriendView()
 	// The views end for a boss fight or a cutscene (everybody shares one camera): those who are far away are brought to the group, and everybody is told why
 	if (dropin.friend_view && DropIn.partyCount() > 2 && DropIn.anyoneFarFromTheGroup())
 	{
-		dropin.team_card = 11
-		dropin.team_card_timer = 150
+		DropIn.showNotice(1, 150)
 	}
 	++dropin.dbg_toggle
 	dropin.friend_view = false
@@ -322,8 +321,8 @@ function void UpdateGameObjects()
 	DropIn.updateBossTracking()
 	DropIn.updateTeamwork()
 	DropIn.updateParty()
-	DropIn.updateTeamFeatures()
-	DropIn.drawTeamFeatures()
+	DropIn.updateNotice()
+	DropIn.drawNotice()
 	dropin.p1_x = u16[DropIn.P1 + 0x10]
 	dropin.p1_y = u16[DropIn.P1 + 0x14]
 }

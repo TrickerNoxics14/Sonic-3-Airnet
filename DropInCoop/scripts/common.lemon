@@ -10,7 +10,6 @@ global u16 option.dropin.idle_seconds
 global u8  option.dropin.hints
 global u8  option.dropin.p2_hurt
 global u8  option.dropin.debug_autojoin
-global u8  option.dropin.team_features
 
 // State
 global bool dropin.joined
@@ -91,8 +90,6 @@ function void DropIn.forceNetSettings()
 		option.dropin.rescue = 1
 		option.dropin.checkpoints = 1
 		option.dropin.regroup = 1
-		option.dropin.team_moves = 1
-		option.dropin.team_features = 1
 	}
 }
 

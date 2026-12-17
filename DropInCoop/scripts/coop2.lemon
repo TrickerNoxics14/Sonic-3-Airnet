@@ -150,62 +150,10 @@ function void ItemEffect.UpdateDefaultInternal()
 	base.ItemEffect.UpdateDefaultInternal()
 }
 
-// Local co-op: a positive monitor power-up creates a matching native item
-// effect for each other active player. Native effect routines then apply rings,
-// lives, shields and timers through each player's existing character data.
-function bool DropIn.shareableMonitorType(u8 itemType)
-{
-	return itemType != 0x00 && itemType != 0x02 && itemType <= 0x08
-}
-
-function bool DropIn.validSharedMonitor(u8 itemType, u16 owner, u32 teammate)
-{
-	return DropIn.shareableMonitorType(itemType) && owner != 0 && teammate != 0 && u16(teammate) != owner
-}
-
-//# address-hook(0x01d7ce)
-function void ItemEffect.Init()
-{
-	u32 sourceEffect = A0
-	u8 itemType = objA0.state
-	u16 owner = objA0.monitor.character_address
-	base.ItemEffect.Init()
-	if (option.dropin.team_features == 0 || !DropIn.shareableMonitorType(itemType) || owner == 0 || (!dropin.joined && DropIn.partyCount() <= 2))
-		return
-	pushAll()
-	u8 sharedCount = 0
-	for (u8 index = 0; index < 4; ++index)
-	{
-		u32 teammate = DropIn.teamPlayer(index)
-		if (!DropIn.validSharedMonitor(itemType, owner, teammate))
-			continue
-		if (allocDynamicObjectStd())
-		{
-			u32 sharedEffect = A1
-			copyMemory(sharedEffect, sourceEffect, 0x4a)
-			A0 = sharedEffect
-			objA0.update_address = addressof(ItemEffect.BaseUpdate)
-			objA0.monitor.character_address = u16(teammate)
-			++sharedCount
-		}
-	}
-	if (sharedCount > 0)
-	{
-		dropin.team_card = 8
-		dropin.team_card_timer = 120
-	}
-	popAll()
-}
-
-
 // Player 2 touching an item (monitor or ring): the game's code lets only player 1 (or Competition mode) do that
 //# address-hook(0x00ffd4)
 function void Character.OnCollisionWithDynamicObject()
 {
-	u32 hitPlayer = A0
-	bool bossActive = DropIn.bossViewActive()
-	u32 bossTarget = dropin.boss_object != 0 ? dropin.boss_object : A1
-	u8 bossHitsBefore = (bossActive && bossTarget != 0) ? u8[bossTarget + 0x29] : 0
 	bool partyPlayer = DropIn.partyIndex(A0) != 0
 	bool enablePartyItemCollision = ((A0 == DropIn.P2 && dropin.joined) || (partyPlayer && DropIn.partyCount() > 2)) && competition_mode.active == 0 && (objA1.collision_attributes & collision_attributes.flags) == collision.flag.ITEM
 	if (enablePartyItemCollision)
@@ -217,8 +165,6 @@ function void Character.OnCollisionWithDynamicObject()
 	base.Character.OnCollisionWithDynamicObject()
 	if (enablePartyItemCollision)
 		competition_mode.active = 0
-	if (bossActive)
-		DropIn.checkBossTeamHit(hitPlayer, bossTarget, bossHitsBefore)
 }
 
 

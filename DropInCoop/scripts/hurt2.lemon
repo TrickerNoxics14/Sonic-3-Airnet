@@ -25,19 +25,6 @@ function void Character.GettingHurt()
 {
 	if (DropIn.handlePartyHurt())
 		return
-	if (dropin.joined && option.dropin.team_features && (char.bonus_effect & char.bonus.ANY_SHIELD) == 0 && (char.protection_flag & 0x80) == 0)
-	{
-		if (A0 == DropIn.P1 && ring_counter == 0 && dropin.team_insurance_charges > 0)
-		{
-			ring_counter = 10
-			DropIn.spendTeamInsurance()
-		}
-		else if (A0 == DropIn.P2 && ring_counter.player2 == 0 && dropin.team_insurance_charges > 0 && DropIn.player2CanBeHurt())
-		{
-			ring_counter.player2 = 10
-			DropIn.spendTeamInsurance()
-		}
-	}
 	if (A0 == DropIn.P2 && DropIn.player2CanBeHurt())
 	{
 		DropIn.hurtPlayer2()

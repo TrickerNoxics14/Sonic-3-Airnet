@@ -1,0 +1,117 @@
+//# script-feature-level(2)
+
+// Zone walk: one game window pretends to be an online game of four players (no network) and looks at the level through each player's view in turn.
+// It starts in the act that the runner (checks\run_zone_views.ps1) loads, waits for the four players and for the views, spreads the players out far from each other,
+// lets the cameras settle, and then takes the view of player 1, 2, 3 and 4 in turn, with a picture of each. Nothing is decided here, the runner looks at the reports.
+//
+// The development harness imports DropInCoop globals and functions, so DropInCoop must be listed before it.
+
+global u32 zv.frame
+global u8 zv.phase				// 0 waiting for the four players, 1 waiting for the views, 2 spread out, 3 looking through each view, 4 done
+global u32 zv.phase_frame
+global u8 zv.role				// The view that this window shows right now (1: player 1 ... 4: player 4)
+global u8 zv.views_on
+global u32 zv.camera_report
+
+function void ZoneViews.spreadOut(u32 third, u32 fourth)
+{
+	u16 right = move_area.right - 0x60
+	u16 base = u16[DropIn.P1 + 0x10]
+	u16 x2 = min(u16(base + 0x400), right)
+	u16 x3 = min(u16(base + 0x800), right)
+	u16 x4 = min(u16(base + 0xc00), right)
+	u16[DropIn.P2 + 0x10] = x2
+	u16[DropIn.P2 + 0x14] = u16[DropIn.P1 + 0x14]
+	u16[third + 0x10] = x3
+	u16[third + 0x14] = u16[DropIn.P1 + 0x14]
+	u16[fourth + 0x10] = x4
+	u16[fourth + 0x14] = u16[DropIn.P1 + 0x14]
+}
+
+function void UpdateGameObjects()
+{
+	++zv.frame
+	if (zv.role == 0)
+		zv.role = 1
+
+	// Pretend to be one of four computers of an online game: the engine's role byte and the mask of players
+	u8[DropIn.ROLE_ADDRESS] = zv.role
+	u8[DropIn.PLAYER_MASK_ADDRESS] = 0x0f
+	base.UpdateGameObjects()
+
+	u32 third = DropIn.partyPlayer(2)
+	u32 fourth = DropIn.partyPlayer(3)
+	u32 sincePhase = zv.frame - zv.phase_frame
+
+	if (zv.phase == 0)
+	{
+		if (global.level_started > 0 && DropIn.partyCount() == 4 && dropin.joined)
+		{
+			zv.phase = 1
+			zv.phase_frame = zv.frame
+		}
+		else if (zv.frame >= 2400)
+		{
+			Checks.report("zv party", 1, stringformat("missing: players %d joined %d started %d", DropIn.partyCount(), dropin.joined ? 1 : 0, global.level_started))
+			Checks.report("zv done", 1, "no party")
+			zv.phase = 4
+		}
+	}
+	else if (zv.phase == 1)
+	{
+		if (dropin.views)
+		{
+			zv.views_on = 1
+			zv.phase = 2
+			zv.phase_frame = zv.frame
+		}
+		else if (sincePhase >= 600)
+		{
+			// This part of the game has no views of its own (one shared camera): look at it anyway
+			Checks.report("zv views", 1, stringformat("none, reason %d zone %04x", dropin.dbg_reason, global.zone_act))
+			Checks.capture("zv-shared")
+			Checks.report("zv done", 1, "shared")
+			zv.phase = 4
+		}
+	}
+	else if (zv.phase == 2)
+	{
+		// The other players hang far away from player 1, still
+		if (sincePhase == 1)
+			ZoneViews.spreadOut(third, fourth)
+		u8[DropIn.P2 + 0x2e] = 0x03
+		u8[third + 0x2e] = 0x03
+		u8[fourth + 0x2e] = 0x03
+		if (sincePhase >= 260)
+		{
+			zv.phase = 3
+			zv.phase_frame = zv.frame
+			zv.role = 1
+		}
+	}
+	else if (zv.phase == 3)
+	{
+		u8[DropIn.P2 + 0x2e] = 0x03
+		u8[third + 0x2e] = 0x03
+		u8[fourth + 0x2e] = 0x03
+		// 50 frames per view: the first ones to settle the picture, then the picture
+		if (sincePhase % 50 == 45)
+		{
+			Checks.capture(stringformat("zv-r%d", zv.role))
+			Checks.report("zv view", 1, stringformat("role %d views %d cam %04x/%04x player %04x/%04x", zv.role, dropin.views ? 1 : 0, DropIn.viewCameraX(zv.role - 1), DropIn.viewCameraY(zv.role - 1), u16[DropIn.viewSlotPlayer(zv.role - 1) + 0x10], u16[DropIn.viewSlotPlayer(zv.role - 1) + 0x14]))
+		}
+		if (sincePhase % 50 == 49)
+		{
+			if (zv.role >= 4)
+			{
+				Checks.report("zv views", 1, stringformat("on, friend_view %d zone %04x", dropin.friend_view ? 1 : 0, global.zone_act))
+				Checks.report("zv done", 1, "views")
+				zv.phase = 4
+			}
+			else
+			{
+				++zv.role
+			}
+		}
+	}
+}

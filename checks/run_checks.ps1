@@ -1689,15 +1689,6 @@ public class RelayFlood
 					}
 				}
 				$actorSyncDetail = "common frames: $($commonActorFrames.Count), records per peer: $(@($actorStateByPeer.Values | ForEach-Object { $_.Count }) -join ', '), equal: $actorStatesEqual"
-				$featureReplicas = 0
-				foreach ($slotText in $networkLogs) { if ((Read-SharedText $slotText) -match 'CHECK\|network shared monitor\|PASS\|net 1 features 1 players 4 allocated 1 clones 3') { ++$featureReplicas } }
-				$moveReplicas = 0
-				$bossReplicas = 0
-				foreach ($slotText in $networkLogs) {
-					$peerText = Read-SharedText $slotText
-					if ($peerText -match 'CHECK\|network team move\|PASS\|net 1 enabled 1 launched 1 velocity 1 award 1') { ++$moveReplicas }
-					if ($peerText -match 'CHECK\|network boss phase\|PASS\|net 1 allocated 1 first 1 duplicate 1 partner 1') { ++$bossReplicas }
-				}
 				$desync = $allNetworkText -match "game drifted away|fingerprint mismatch|Script assertion failed|Invalid memory access|Script compile error"
 				$independentInputResults = [regex]::Matches($allNetworkText, 'CHECK\|independent actor input\|PASS\|distinct 1 p2-right-edge 1 p3-left-edge 1 p4-grounded-jump-edge 1')
 				$independentInputPassed = $independentResultReady -and $independentInputResults.Count -eq 4
@@ -1706,9 +1697,6 @@ public class RelayFlood
 				Add-Result 'N7' 'Four-player simulation runs without synchronization repair or script failure' ($fourReady -and -not $desync) ''
 				Add-Result 'N11' 'Every four-player actor position, velocity, state, character, rings, score and lives record matches across peers at the same game frame' ($fourReady -and $actorStatesEqual) $actorSyncDetail
 				Add-Result 'N12' 'Four distinct actor objects respond to their own remote right, left and jump inputs' $independentInputPassed ("all players reported: $independentResultReady, successful peer reports: $($independentInputResults.Count)/4")
-				Add-Result 'N8' 'The online team feature creates three deterministic teammate monitor effects' ($fourReady -and $featureReplicas -eq 4) ("peer copies reporting three clones: $featureReplicas/4")
-				Add-Result 'N9' 'The online team move launches a teammate with synchronized velocity' ($fourReady -and $moveReplicas -eq 4) ("peer copies reporting a launch: $moveReplicas/4")
-				Add-Result 'N10' 'Two online players complete a coordinated boss phase' ($fourReady -and $bossReplicas -eq 4) ("peer copies reporting a boss phase: $bossReplicas/4")
 				Stop-StartedProcesses
 			}
 
@@ -2797,11 +2785,6 @@ public class RelayFlood
 				@{ Id = "F10"; Name = "shared checkpoint"; Title = "Player 2 saves a shared checkpoint using their camera and layer" },
 				@{ Id = "F11"; Name = "independent respawn"; Title = "Both players independently respawn at the shared checkpoint" },
 				@{ Id = "F12"; Name = "boss regroup"; Title = "Boss entry regroups an off-screen partner once" },
-				@{ Id = "F13"; Name = "team carry"; Title = "Tails carry requires consent and has an explicit release" },
-				@{ Id = "F14"; Name = "character move controls"; Title = "Character moves use the configured inputs and velocity profiles" },
-				@{ Id = "F15"; Name = "shared power-up eligibility"; Title = "Positive monitor effects can be shared without sharing Robotnik effects" },
-				@{ Id = "F16"; Name = "coordinated boss hits"; Title = "Two different players complete a coordinated boss phase" },
-				@{ Id = "F17"; Name = "shared monitor effect applied"; Title = "A shared rings monitor effect is applied only to player two" }
 				@{ Id = "F18"; Name = "player two opens monitor"; Title = "Player two opens a monitor collision and owns its effect" }
 				# Pending, not listed until the death/respawn work is done (the harness already reports them): "respawn beside a teammate" (the main character
 				# before a checkpoint; fails today) and "converted player two death" (needs hud.dirty.lives counting: with infinite lives on it proves nothing).

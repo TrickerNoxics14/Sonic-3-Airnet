@@ -80,7 +80,7 @@
 			},
 			{
 				"InternalName": "partnerrescue",
-				"DisplayName": "Rescue Bounce (hold Down + Y)",
+				"DisplayName": "Rescue a Partner (hold Down + Y)",
 				"Category": "Teamwork",
 				"Variable": "option.dropin.rescue",
 				"DefaultValue": "1",
@@ -105,28 +105,6 @@
 				"DisplayName": "Regroup for Boss Fights",
 				"Category": "Teamwork",
 				"Variable": "option.dropin.regroup",
-				"DefaultValue": "1",
-				"Options": {
-					"0": "Off",
-					"1": "On"
-				}
-			},
-			{
-				"InternalName": "teammoves",
-				"DisplayName": "Team Moves (Tails Carry: Up/X; Sonic Right+X; Knuckles Down+X)",
-				"Category": "Teamwork",
-				"Variable": "option.dropin.team_moves",
-				"DefaultValue": "1",
-				"Options": {
-					"0": "Off",
-					"1": "On"
-				}
-			},
-			{
-				"InternalName": "teamfeatures",
-				"DisplayName": "Shared Power-Ups, Insurance and Team Awards",
-				"Category": "Teamwork",
-				"Variable": "option.dropin.team_features",
 				"DefaultValue": "1",
 				"Options": {
 					"0": "Off",

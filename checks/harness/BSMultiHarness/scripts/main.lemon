@@ -375,8 +375,6 @@ function void UpdateGameObjects()
 		option.dropin.require_join = 1
 		option.dropin.p2_hurt = 1
 		option.dropin.idle_seconds = 0
-		System.setGlobalVariableValueByName("option.dropin.team_features", 1)
-		System.setGlobalVariableValueByName("option.dropin.team_moves", 1)
 		BSH.unitChecks()
 	}
 

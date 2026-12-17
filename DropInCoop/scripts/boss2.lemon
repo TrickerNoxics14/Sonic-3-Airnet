@@ -15,40 +15,6 @@ function void DropIn.trackBoss(u32 objectAddress, u8 kind)
 	dropin.boss_zone = global.zone_act
 	dropin.boss_kind = kind
 	dropin.boss_had_health = false
-	dropin.team_boss_mask = 0
-	dropin.team_boss_window = 0
-}
-
-// A team boss phase is completed when two different players damage the boss
-// within five seconds. This rewards coordinated attacks without changing any
-// vanilla boss health or attack timing.
-function void DropIn.checkBossTeamHit(u32 player, u32 bossObject, u8 hitsBefore)
-{
-	if (option.dropin.team_features == 0 || !DropIn.bossViewActive() || bossObject == 0 || u8[bossObject + 0x29] >= hitsBefore)
-		return
-	u8 index = DropIn.partyIndex(player)
-	if (index == 0)
-	{
-		if (player == DropIn.P1)
-			index = 0
-		else if (player == DropIn.P2 && dropin.joined)
-			index = 1
-		else
-			return
-	}
-	if (dropin.team_boss_window == 0)
-		dropin.team_boss_mask = 0
-	dropin.team_boss_window = 300
-	dropin.team_boss_mask |= u8(1 << index)
-	if ((dropin.team_boss_mask & (dropin.team_boss_mask - 1)) != 0)
-	{
-		dropin.team_boss_mask = 0
-		dropin.team_boss_window = 0
-		++dropin.team_boss_phases
-		DropIn.addTeamCombo(30)
-		dropin.team_card = 9
-		dropin.team_card_timer = 180
-	}
 }
 
 function bool DropIn.bossViewActive()

@@ -1211,3 +1211,13 @@ Nothing committed, pushed or published. The live web page and release v1.3.5 sti
 - Stage H (local boss scenes) has been broken since commit 7251390: `checks/harness/BossHarness/scripts/main.lemon:329` calls `DropIn.allPartyPlayersActive`,
   which the split-screen removal deleted. Not touched.
 - Who triggers a boss is still player 1's camera (level events look at it): a boss waits until player 1 gets there.
+
+## 2026-12-17 (end): team combos, team moves and shared power-ups removed; zone walk
+
+- Owner's request: remove the team combos, team abilities and teamwork extras completely. Removed: team combo meter and cards, act blooper and teamwork award cards, buddy launch and the
+  other team moves (Sonic Right+X, Knuckles Down+X, Tails carry consent and X release: the game's own carry is back), boss victory pose, ring insurance, rescue bounce, shared
+  monitor power-ups, coordinated boss hits; the settings "Team Moves" and "Shared Power-Ups, Insurance and Team Awards"; the F13-F17 and N8-N10 checks. Kept: rescue (Down+Y, no bounce, setting
+  renamed "Rescue a Partner"), shared checkpoints and independent respawn, regroup for bosses, lives, views. One small on-screen notice remains (`DropIn.showNotice`: "EVERYBODY TOGETHER!").
+- `checks/run_zone_views.ps1` + `checks/harness/ZoneViewsHarness`: one window pretends to be an online game of four (role byte and player mask written by the script), spreads the players
+  and looks through each view, per act; pictures and a 2x2 sheet per act in `checks/last_logs/zone_views`. Result: 19 of 23 acts have four distinct, non-empty views; Hydrocity 2, IceCap 1 and Sky
+  Sanctuary start in special scrolling (one shared camera there, views come later in the act, not walked); Sandopolis 1 never got player 2 to join within 40 s (not investigated: probably Tails' start state).

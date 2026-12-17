@@ -255,14 +255,6 @@ function void DropIn.updateParty()
 			{
 				pushAll()
 				DropIn.partyRespawn(index, false)
-				if (option.dropin.team_features)
-				{
-					A0 = player
-					char.velocity.y = -0x500
-					char.flags |= char.flag.IN_AIR
-					++dropin.team_rescues
-					DropIn.addTeamCombo(10)
-				}
 				popAll()
 				cooldown = 300
 				rescue = 0
@@ -492,22 +484,12 @@ function bool DropIn.handlePartyHurt()
 		return false
 	if (dropin.party_updating == index)
 	{
-		if (option.dropin.team_features && dropin.team_insurance_charges > 0 && ring_counter.player2 == 0 && (char.bonus_effect & char.bonus.ANY_SHIELD) == 0 && (char.protection_flag & 0x80) == 0)
-		{
-			ring_counter.player2 = 10
-			DropIn.spendTeamInsurance()
-		}
 		DropIn.hurtPlayer2()
 		ring_counter = ring_counter.player2
 		return true
 	}
 	u16 savedRings2 = ring_counter.player2
 	ring_counter.player2 = DropIn.partyRings(index)
-	if (option.dropin.team_features && dropin.team_insurance_charges > 0 && ring_counter.player2 == 0 && (char.bonus_effect & char.bonus.ANY_SHIELD) == 0 && (char.protection_flag & 0x80) == 0)
-	{
-		ring_counter.player2 = 10
-		DropIn.spendTeamInsurance()
-	}
 	DropIn.hurtPlayer2()
 	DropIn.setPartyRings(index, ring_counter.player2)
 	ring_counter.player2 = savedRings2

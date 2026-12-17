@@ -1,0 +1,10 @@
+{
+  "Metadata": {
+    "Name": "Zone Views Harness",
+    "UniqueID": "dropin-zone-views-harness",
+    "Author": "Development checks",
+    "Description": "One window looks through the view of each of four online players in a zone (run_zone_views.ps1). Not distributed.",
+    "ModVersion": "1.0.0",
+    "GameVersion": "20.07.24.0"
+  }
+}
