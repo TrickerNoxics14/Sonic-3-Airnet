@@ -21,6 +21,19 @@ global u8 dropin.team_checkpoint_profile
 global u32 dropin.checkpoint_activator
 global u16 dropin.notice_timer
 global u8 dropin.notice
+global u8 dropin.boss_hold_state		// 0: nobody has reached the boss arena yet, 1: the countdown runs, 2: it is over for this boss (the fight may start)
+global u16 dropin.boss_hold_timer		// frames left of the countdown
+global u16 dropin.boss_hold_zone
+global u32 dropin.boss_hold_frame		// the frame that was counted last (several objects may call InitBoss in one frame)
+global u16 dropin.boss_wait_frames		// the length of the countdown (30 seconds; 0 = no waiting)
+global u16 dropin.boss_gather			// frames left to bring the players that are not at the arena
+global s32 dropin.arena_min_x
+global s32 dropin.arena_max_x
+global s32 dropin.arena_min_y
+global s32 dropin.arena_max_y
+global u8 dropin.arena_in
+global u8 dropin.arena_out
+global u32 dropin.arena_anchor
 
 function u32 DropIn.teamPlayer(u8 index)
 {
@@ -46,11 +59,12 @@ function void DropIn.updateNotice()
 
 function void DropIn.drawNotice()
 {
-	if (dropin.notice_timer == 0 || debug_mode.state)
+	bool counting = (dropin.boss_hold_state == 1 && dropin.boss_hold_timer > 0)
+	if ((dropin.notice_timer == 0 && !counting) || debug_mode.state)
 		return
 	Renderer.setSpriteTagWithPosition(1, 0, 0)
 	Renderer.setLogicalSpriteSpace(Space.SCREEN)
-	string text = "EVERYBODY TOGETHER!"
+	string text = counting ? stringformat("BOSS FIGHT IN %d", (dropin.boss_hold_timer + 59) / 60) : "EVERYBODY TOGETHER!"
 	s16 noticeY = DropIn.viewsOn() ? 54 : getScreenHeight() / 2 - 8
 	Renderer.drawText(DropIn.FONT, getScreenWidth() / 2, noticeY, text, 0xffffd060, 5, 0, 0xee10, false)
 	Renderer.clearSpriteTag()
@@ -129,9 +143,130 @@ function bool DropIn.partnerOutsideBossView()
 	return dx < 16 || dx > getScreenWidth() - 16 || dy < 0 || dy > getScreenHeight() - 24 || u16[DropIn.P1 + 0x46] != u16[DropIn.P2 + 0x46]
 }
 
+// ---- The boss waits for everybody ----
+// The first player that reaches a boss arena starts a countdown (30 seconds): the others run on to the arena on their own screens. When all living players are there,
+// or when the countdown is over, the fight starts; whoever is still away is brought to the arena. Players that are dead or out of lives never hold the fight up.
+
+function bool DropIn.inBossArena(u32 player)
+{
+	s32 x = s32(u16[player + 0x10])
+	s32 y = s32(u16[player + 0x14])
+	s32 width = s32(getScreenWidth())
+	s32 height = s32(getScreenHeight())
+	return x >= dropin.arena_min_x && x <= dropin.arena_max_x + width && y >= dropin.arena_min_y && y <= dropin.arena_max_y + height
+}
+
+// Counts the living players inside and outside the arena (dropin.arena_in / arena_out); the anchor is one inside that can take visitors
+function void DropIn.countArenaPlayers()
+{
+	dropin.arena_in = 0
+	dropin.arena_out = 0
+	dropin.arena_anchor = 0
+	for (u8 index = 0; index < 4; ++index)
+	{
+		u32 player = DropIn.teamPlayer(index)
+		if (player == 0 || u8[player + 5] >= base_state.DIED)
+			continue
+		if (DropIn.inBossArena(player))
+		{
+			++dropin.arena_in
+			if (dropin.arena_anchor == 0 && DropIn.safeAnchor(player))
+				dropin.arena_anchor = player
+		}
+		else
+		{
+			++dropin.arena_out
+		}
+	}
+}
+
+function void DropIn.releaseBoss()
+{
+	dropin.boss_hold_state = 2
+	dropin.boss_hold_timer = 0
+	dropin.boss_gather = dropin.arena_out > 0 ? 300 : 0
+}
+
+// Called by every boss object (and boss cutscene) in its start routine, each frame, before the fight begins. Returns true while the fight must wait.
+function bool DropIn.holdBoss(u32 table, bool useScreenExtend)
+{
+	if (!DropIn.isActiveContext() || !dropin.joined || !option.dropin.regroup || dropin.boss_wait_frames == 0 || global.level_started <= 0)
+		return false
+	if (dropin.boss_hold_zone != global.zone_act)
+	{
+		dropin.boss_hold_zone = global.zone_act
+		dropin.boss_hold_state = 0
+		dropin.boss_hold_timer = 0
+		dropin.boss_gather = 0
+	}
+	if (dropin.boss_hold_state == 2)
+		return false
+
+	// The arena: the camera range the game accepts for the start of the fight, and the screen around it (where a player is while the camera is there)
+	dropin.arena_min_y = s32(u16[table])
+	dropin.arena_max_y = s32(u16[table + 2])
+	dropin.arena_min_x = s32(u16[table + 4])
+	dropin.arena_max_x = s32(u16[table + 6])
+	if (useScreenExtend)
+		dropin.arena_min_x -= s32(getScreenExtend()) * 2
+
+	DropIn.countArenaPlayers()
+	if (dropin.arena_in == 0)
+		return false			// nobody is there yet: the game's own waiting goes on
+	if (dropin.arena_out == 0)
+	{
+		DropIn.releaseBoss()
+		return false
+	}
+	if (dropin.boss_hold_state == 0)
+	{
+		dropin.boss_hold_state = 1
+		dropin.boss_hold_timer = dropin.boss_wait_frames
+		dropin.boss_hold_frame = global.framecounter
+	}
+	else if (dropin.boss_hold_frame != global.framecounter)
+	{
+		dropin.boss_hold_frame = global.framecounter
+		if (dropin.boss_hold_timer > 0)
+			--dropin.boss_hold_timer
+	}
+	if (dropin.boss_hold_timer == 0)
+	{
+		DropIn.releaseBoss()
+		return false
+	}
+	return true
+}
+
+// Brings the living players that are not at the arena to one that is (tried every frame for a few seconds: a rescue needs a safe place and a player on the ground)
+function void DropIn.gatherAtArena()
+{
+	DropIn.countArenaPlayers()
+	if (dropin.arena_out == 0 || dropin.arena_anchor == 0)
+	{
+		if (dropin.arena_out == 0)
+			dropin.boss_gather = 0
+		return
+	}
+	for (u8 index = 0; index < 4; ++index)
+	{
+		u32 player = DropIn.teamPlayer(index)
+		if (player != 0 && player != dropin.arena_anchor && u8[player + 5] < base_state.DIED && !DropIn.inBossArena(player))
+			DropIn.rescuePlayer(player, dropin.arena_anchor)
+	}
+}
+
 function bool InitBoss(u32 returnAddress, bool useScreenExtend)
 {
+	u32 table = A1
+	u32 routineBefore = objA0.update_address
 	bool waiting = base.InitBoss(returnAddress, useScreenExtend)
+	if (DropIn.holdBoss(table, useScreenExtend) && !waiting)
+	{
+		// The camera is inside the arena, but not everybody is: the object stays in its start routine and asks again next frame
+		objA0.update_address = routineBefore
+		return true
+	}
 	// Once the original arena bounds accept entry, regroup before the caller's
 	// remaining boss initialization runs. Custom bosses also use the frame hook.
 	if (!waiting && option.dropin.regroup && DropIn.isActiveContext() && dropin.joined && DropIn.partnerOutsideBossView())
@@ -167,6 +302,13 @@ function void DropIn.updateTeamworkInputs(u16 input1, u16 input2, u16 pressed)
 		--dropin.regroup_pending
 		if (!DropIn.partnerOutsideBossView() || DropIn.rescuePlayer(DropIn.P2, DropIn.P1))
 			dropin.regroup_pending = 0
+	}
+	if (dropin.boss_hold_state == 2 && dropin.team_boss && !boss)
+		dropin.boss_hold_state = 0		// the fight is over: the next boss of this act waits again
+	if (dropin.boss_gather > 0 && dropin.boss_hold_state == 2)
+	{
+		--dropin.boss_gather
+		DropIn.gatherAtArena()
 	}
 	dropin.team_boss = boss
 	if (dropin.rescue_cooldown > 0)

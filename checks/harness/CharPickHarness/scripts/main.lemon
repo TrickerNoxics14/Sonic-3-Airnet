@@ -262,6 +262,49 @@ function u8 CharPick.nearPlayer1(u32 third, u32 fourth)
 	return result
 }
 
+
+// A stand-in boss for the "boss waits for everybody" checks: its start routine asks the game's InitBoss (the mod's version) every frame, with an arena table in shared memory
+global u32 charpick.hold_started
+global u32 charpick.hold_obj
+global u32 charpick.hold_arrive
+global u16 charpick.hold_timer_a
+global u8 charpick.hold_state_a
+global u8 charpick.hold_text_a
+
+//# address-hook(0x3f2f10)
+function void CharPick.holdStarted()
+{
+	if (charpick.hold_started == 0 && A0 == charpick.hold_obj)		// (only the stand-in of the round that runs now)
+		charpick.hold_started = charpick.frame
+}
+
+//# address-hook(0x3f2f20)
+function void CharPick.holdTick()
+{
+	A1 = 0x8f2400
+	if (InitBoss(addressof(CharPick.holdStarted), false))
+		return
+}
+
+function void CharPick.startHold(u32 third, u32 fourth)
+{
+	// The arena is the screen around player 1's camera; the other players are far away to the right
+	u16[0x8f2400] = camera.position.y.u16 - 0x100
+	u16[0x8f2402] = camera.position.y.u16 + 0x100
+	u16[0x8f2404] = camera.position.x.u16 - 0x100
+	u16[0x8f2406] = camera.position.x.u16 + 0x100
+	CharPick.spreadOut(third, fourth)
+	CharPick.holdPlayers(third, fourth, 0x03)
+	System.setGlobalVariableValueByName("dropin.boss_wait_frames", 300)
+	System.setGlobalVariableValueByName("dropin.boss_hold_state", 0)
+	charpick.hold_started = 0
+	pushAll()
+	if (allocDynamicObjectStd())
+		u32[A1] = addressof(CharPick.holdTick)
+	charpick.hold_obj = A1
+	popAll()
+}
+
 function void CharPick.beginMore(u8 step, u32 player)
 {
 	charpick.more = step
@@ -736,8 +779,87 @@ function void UpdateGameObjects()
 		{
 			Checks.report("charpick scene", 1, stringformat("off %d near %d back %d card %d", charpick.cut_off, charpick.cut_near, dropin.views ? 1 : 0, charpick.cut_card))
 			charpick.scene = 7
+			charpick.scene_frame = charpick.frame
 		}
-		else if (charpick.more == 8 && charpick.pool == 2 && charpick.cams == 2 && charpick.scene == 7 && charpick.frame >= charpick.more_frame + 180)
+		else if (charpick.more == 8 && charpick.scene == 7 && charpick.frame >= charpick.scene_frame + 30)
+		{
+			// The boss waits for everybody: the others are far from the arena, the countdown (shortened to 5 s here) starts when player 1 is there
+			CharPick.startHold(third, fourth)
+			charpick.scene = 8
+			charpick.scene_frame = charpick.frame
+		}
+		else if (charpick.more == 8 && charpick.scene == 8)
+		{
+			if (charpick.frame == charpick.scene_frame + 60)
+			{
+				charpick.hold_state_a = dropin.boss_hold_state
+				charpick.hold_timer_a = dropin.boss_hold_timer
+				charpick.hold_text_a = (dropin.boss_hold_state == 1 && dropin.boss_hold_timer > 0) ? 1 : 0
+			}
+			if (dropin.boss_hold_state == 2 || charpick.frame >= charpick.scene_frame + 700)
+			{
+				CharPick.holdPlayers(third, fourth, 0)
+				charpick.scene = 9
+				charpick.scene_frame = charpick.frame
+			}
+		}
+		else if (charpick.more == 8 && charpick.scene == 9 && charpick.frame >= charpick.scene_frame + 240)
+		{
+			Checks.report("charpick hold1", 1, stringformat("counting %d timer %d text %d started %d near %d", charpick.hold_state_a, (charpick.hold_timer_a > 200 && charpick.hold_timer_a < 300) ? 1 : 0, charpick.hold_text_a, charpick.hold_started != 0 ? 1 : 0, CharPick.nearPlayer1(third, fourth)))
+			// The same again, but everybody arrives while the countdown still runs: the fight starts at once
+			CharPick.startHold(third, fourth)
+			charpick.scene = 10
+			charpick.scene_frame = charpick.frame
+		}
+		else if (charpick.more == 8 && charpick.scene == 10 && charpick.frame >= charpick.scene_frame + 100)
+		{
+			CharPick.holdPlayers(third, fourth, 0)
+			u16[DropIn.P2 + 0x10] = u16[DropIn.P1 + 0x10]
+			u16[DropIn.P2 + 0x14] = u16[DropIn.P1 + 0x14]
+			u16[third + 0x10] = u16[DropIn.P1 + 0x10]
+			u16[third + 0x14] = u16[DropIn.P1 + 0x14]
+			u16[fourth + 0x10] = u16[DropIn.P1 + 0x10]
+			u16[fourth + 0x14] = u16[DropIn.P1 + 0x14]
+			charpick.hold_arrive = charpick.frame
+			charpick.scene = 11
+			charpick.scene_frame = charpick.frame
+		}
+		else if (charpick.more == 8 && charpick.scene == 11 && charpick.frame >= charpick.scene_frame + 60)
+		{
+			u8 early = (charpick.hold_started != 0 && charpick.hold_started - charpick.hold_arrive < 10) ? 1 : 0
+			Checks.report("charpick hold2", 1, stringformat("early %d", early))
+			// And once more with player 4 out of lives and far away: the others are all at the arena, so the fight must not wait for player 4
+			System.setGlobalVariableValueByName("dropin.out_mask", u8(System.getGlobalVariableValueByName("dropin.out_mask")) | 0x08)
+			System.setGlobalVariableValueByName("dropin.lives4", 0)
+			CharPick.startHold(third, fourth)
+			u8[fourth + 5] = base_state.INACTIVE
+			charpick.scene = 12
+			charpick.scene_frame = charpick.frame
+		}
+		else if (charpick.more == 8 && charpick.scene == 12 && charpick.frame >= charpick.scene_frame + 100)
+		{
+			u8[DropIn.P2 + 0x2e] = 0
+			u8[third + 0x2e] = 0
+			u16[DropIn.P2 + 0x10] = u16[DropIn.P1 + 0x10]
+			u16[DropIn.P2 + 0x14] = u16[DropIn.P1 + 0x14]
+			u16[third + 0x10] = u16[DropIn.P1 + 0x10]
+			u16[third + 0x14] = u16[DropIn.P1 + 0x14]
+			charpick.hold_arrive = charpick.frame
+			charpick.scene = 13
+			charpick.scene_frame = charpick.frame
+		}
+		else if (charpick.more == 8 && charpick.scene == 13 && charpick.frame >= charpick.scene_frame + 60)
+		{
+			u8 early = (charpick.hold_started != 0 && charpick.hold_started - charpick.hold_arrive < 10) ? 1 : 0
+			Checks.report("charpick hold3", 1, stringformat("early %d", early))
+			// Player 4 is back in for the checks that follow
+			System.setGlobalVariableValueByName("dropin.out_mask", u8(System.getGlobalVariableValueByName("dropin.out_mask")) & 0xf7)
+			System.setGlobalVariableValueByName("dropin.lives4", 3)
+			System.setGlobalVariableValueByName("dropin.dead4", 0)
+			DropIn.partyRespawn(3, false)
+			charpick.scene = 14
+		}
+		else if (charpick.more == 8 && charpick.pool == 2 && charpick.cams == 2 && charpick.scene == 14 && charpick.frame >= charpick.more_frame + 180)
 		{
 			// Player 1 spends the last life while players 2 and 3 play on: the level has to keep moving for them
 			pushAll()

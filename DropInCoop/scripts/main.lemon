@@ -265,6 +265,11 @@ function void Init()
 	dropin.regroup_pending = 0
 	dropin.notice_timer = 0
 	dropin.notice = 0
+	dropin.boss_hold_state = 0
+	dropin.boss_hold_timer = 0
+	dropin.boss_hold_zone = 0
+	dropin.boss_gather = 0
+	dropin.boss_wait_frames = 1800
 	dropin.rescue_hold1 = 0
 	dropin.rescue_hold2 = 0
 	dropin.rescue_cooldown = 0

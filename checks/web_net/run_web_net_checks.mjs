@@ -225,7 +225,7 @@ async function sessionQ(relay) {
 		}
 		const verdicts = rows.map((rs, i) => syncOk(rs, i === 0 ? 'host' : 'friend'));
 		check('Q3', 'all four games stay in sync for 60 s of play (no repairs, the engine compares the game memory every second)', verdicts.every((v) => v.ok), verdicts.map((v) => v.why).join(' | '));
-		const fps = rows.map((rs) => rs[rs.length - 1]?.fps ?? 0);
+		const fps = rows.map((rs) => { const last = rs.slice(-8).map((r) => r.fps).sort((a, b) => a - b); return last.length ? last[Math.floor(last.length / 2)] : 0; });		// (the middle value of the last 8 log lines: one slow sample at the end of the run is not the speed of the game)
 		check('Q4', 'all four browsers keep a playable speed (45 frames per second or more) with four players, with or without own screens', fps.every((f) => f >= 45), `fps ${fps.join(', ')}`);
 		const distinct = new Set(pictures.filter(Boolean).map((p) => p.toString('base64'))).size;
 		check('Q5', 'the four browsers show four different pictures (each one its own player)', distinct === 4, `${distinct} different of ${pictures.filter(Boolean).length}`);

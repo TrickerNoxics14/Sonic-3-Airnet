@@ -6,6 +6,7 @@
 - Everybody has their own lives. A player who dies comes back at the starpost or beside a teammate, without restarting the level for the others. Without lives left, you watch until the next act. The level restarts only when nobody is left, and it keeps running while player 1 is out.
 - No more Ready button. Joining is all a friend has to do; the host presses START GAME when they like.
 - Level springs and spikes work for players 3 and 4.
+- **Bosses wait for everybody.** The first player at a boss arena starts a 30 second countdown on every screen; when everybody is there, or the time is up, the fight starts and whoever is still away is brought to the arena. Players who are dead or out of lives never hold it up.
 
 ## Changed
 - The team combos, team moves and shared power-ups are gone, with their settings. Rescuing a partner (hold Down + Y), shared checkpoints and the regroup at bosses stay. Tails carries like in the original game.
@@ -17,7 +18,7 @@
 - When player 2 played another character than Tails and died, player 1 lost a life.
 
 ## Good to know
-- The stage end is not shared yet: when the first player reaches the goal, nothing starts a countdown for the others.
+- Every boss waits up to 30 seconds for the players who are not at the arena (the countdown shows on every screen); then the fight starts and they are brought there.
 - Hydrocity 2, IceCap 1 and Sky Sanctuary start with one shared camera until their special scrolling ends.
 - Many level mechanisms (buttons, breakable walls, most zone gadgets) still react only to players 1 and 2.
 - Online play through the relay server adds delay, about a quarter of a second in some places.

@@ -213,7 +213,7 @@ LIMITS
   Tested by automated checks with a small test mod as the extra character. The
   real extra-slot character mods were not tested: not every one works for
   players 2 to 4 (see DropInCoop\README.txt). Online, every player has their own screen (one shared camera at the start of Hydrocity 2, IceCap 1 and Sky Sanctuary, at bosses and in cutscenes).
-  The stage end is not shared yet: there is no countdown for the others.
+  Bosses wait up to 30 seconds for players who are not at the arena yet; then the fight starts and they are brought there.
   Not tested: player 2 changing character during the Angel Island 1 intro or
   in boss fights.
 
