@@ -294,6 +294,8 @@ function void DropIn.updateCamera2()
 function void UpdateGameObjects()
 {
 	DropIn.forceNetSettings()
+	// Three or four players online: the level may use the extra object slots (see "dynobjects.extension" in the game scripts)
+	u8[DropIn.EXTENSION_OPEN_ADDRESS] = (DropIn.net() && (DropIn.partyCount() > 2 || DropIn.netSlotActive(2) || DropIn.netSlotActive(3)) && global.game_mode == 0x0c) ? 1 : 0
 	if (DropIn.net() != dropin.was_net)
 	{
 		// Going online or coming back offline: start over

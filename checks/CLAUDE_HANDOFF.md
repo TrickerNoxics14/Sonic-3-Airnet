@@ -1176,3 +1176,12 @@ Nothing committed, pushed or published. The live web page and release v1.3.5 sti
 - The owner allowed agents and workflows again (read-only; only the main session runs the game).
 - After stopping a check run by force, restore from `checks/.run-recovery.json` and delete `testhooks.enabled`, or let the next run do it. The recovery
   write drops the BOM of a tracked config.json.
+
+## 2026-12-17: more than 90 level objects (online, 3-4 players)
+
+- The Kosinski unpack buffer moved from RAM 0xffffd000 to shared memory 0x8fd000 (`Kosinski.UNPACK_BUFFER`). The 4 KB it left hold 55 extra level object slots,
+  used only online with 3-4 players (switch byte 0x8fff5c written by the mod each frame, `dynobjects.extension_open`), in game mode 0x0c, behind a marker word at 0xffffdfe6.
+  Code: `general/update_general.lemon` (update loops, `allocDynamicObject`, `allocExtensionObject`, `dynobjects.nextSlot`), plus the loops listed in the commit.
+- Checks: K5/K6-canary (art loads leave 0xffffd000 alone), K7-pool (100 objects at once, chain of 6 behind each other).
+- After editing base game scripts, delete `Oxygen/sonic3air/saves/scripts.bin` before a compile probe (run_checks does it by itself): the engine otherwise uses the old compile.
+- Not done: touch list cap (63), fair share per view, marker cleared when the extension is empty.

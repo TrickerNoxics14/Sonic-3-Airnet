@@ -434,7 +434,7 @@ function void fn080e2c()
 
 	#if STANDALONE
 		// Search for the floor object
-		for (u32 address = 0xffffb094; address < 0xffffcfcb; address += 0x4a)
+		for (u32 address = 0xffffb094; address < dynobjects.EXTENSION_END; address = dynobjects.nextSlot(address))
 		{
 			if (u32[address] == 0x05a7ec)
 			{

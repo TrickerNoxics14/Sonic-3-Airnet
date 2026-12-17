@@ -175,6 +175,14 @@ function void fn04f3b0()
 	A1 = 0xffffb128
 	D2 = 0x59
 	fn04f3b6()
+
+	if (dynobjects.extensionInUse())
+	{
+		// The extra level object slots of online play with more players
+		A1 = dynobjects.EXTENSION
+		D2 = 0x36
+		fn04f3b6()
+	}
 }
 
 

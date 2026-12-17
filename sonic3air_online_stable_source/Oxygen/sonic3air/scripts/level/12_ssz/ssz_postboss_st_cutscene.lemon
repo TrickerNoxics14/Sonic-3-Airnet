@@ -117,6 +117,15 @@ function void fn057f3e()
 			if (u32[address] == 0x057b8e)
 				u32[address] = 0
 		}
+
+		if (dynobjects.extensionInUse())
+		{
+			for (u32 address = dynobjects.EXTENSION; address < dynobjects.EXTENSION_END; address += 0x4a)
+			{
+				if (u32[address] == 0x057b8e)
+					u32[address] = 0
+			}
+		}
 	#endif
 
 		if (allocDynamicObjectStd())

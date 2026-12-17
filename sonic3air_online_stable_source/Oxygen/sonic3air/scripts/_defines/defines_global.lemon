@@ -58,8 +58,8 @@ define level.num_background_chunks_y = u16[0xffff8006]
 
 
 // 0xffffd000 .. 0xffffdfff
-// Kosinski decompression buffer
-//  - Buffer for decompressed Kosinski data that should be copied to VRAM
+// Extra level object slots (online play with three or four players; see "dynobjects.extension" in general/update_general.lemon). Was the Kosinski decompression buffer, now at 0x8fd000
+//  - 55 slots of 0x4a bytes from 0xffffd000, then a marker word at 0xffffdfe6
 
 
 // 0xffffe000 .. 0xffffe37f

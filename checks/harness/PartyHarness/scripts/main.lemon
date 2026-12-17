@@ -37,7 +37,7 @@ function void PartyCheck.platforms()
 		for (u8 index = 2; index < __PLAYER_COUNT__; ++index)
 		{
 			u32 player = DropIn.partyPlayer(index)
-			copyMemory(0x8fd000 + index * 0x100, player, 0x4a)
+			copyMemory(0x8f2000 + index * 0x100, player, 0x4a)
 			u16[player + 0x10] = 0x1200
 			u16[player + 0x14] = 0x536
 			u8[player + 0x2a] = char.flag.IN_AIR
@@ -49,7 +49,7 @@ function void PartyCheck.platforms()
 		{
 			u32 player = DropIn.partyPlayer(index)
 			contacts = contacts && (u8[player + 0x2a] & char.flag.ON_OBJECT) != 0 && u16[player + 0x42] == u16(platform)
-			copyMemory(player, 0x8fd000 + index * 0x100, 0x4a)
+			copyMemory(player, 0x8f2000 + index * 0x100, 0x4a)
 		}
 		contacts = contacts && (u8[platform + 0x2a] & 0x50) == 0
 		zeroMemory(platform, 0x4a)

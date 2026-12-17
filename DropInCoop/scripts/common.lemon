@@ -33,6 +33,8 @@ global u16 dropin.flyin_timer		// Frames player 2's Tails has been flying in wit
 // While playing online, all computers run exactly the same game; only what gets shown on the screen differs.
 constant u32 DropIn.ROLE_ADDRESS = 0x8fff00
 constant u32 DropIn.PLAYER_MASK_ADDRESS = 0x8fff5a
+// 1 while the level may use the extra level object slots (the game scripts read this byte as "dynobjects.extension_open"; this mod also runs on game versions without it)
+constant u32 DropIn.EXTENSION_OPEN_ADDRESS = 0x8fff5c
 
 // The online start/frames provide a synchronized bit for each occupied lobby slot.
 function bool DropIn.netSlotActive(u8 slot)

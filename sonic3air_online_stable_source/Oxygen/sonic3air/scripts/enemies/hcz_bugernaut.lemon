@@ -166,7 +166,7 @@ function void fn087b56()
 {
 	// Search for a large Bugernaut after own parent was destroyed
 	A2 = 0xffffb128
-	for (u8 i = 0; i < 0x5a; ++i)
+	for (u8 i = 0; i < 0x5a + 0x37; ++i)
 	{
 		if (u32[A2] == addressof(Bugernaut.BaseUpdate))
 		{
@@ -182,6 +182,13 @@ function void fn087b56()
 		}
 
 		A2 += 0x4a
+		if (i == 0x59)
+		{
+			// On to the extra level object slots (online play with more players)
+			if (!dynobjects.extensionInUse())
+				break
+			A2 = dynobjects.EXTENSION
+		}
 	}
 
 	_setZeroFlagByValue(0)

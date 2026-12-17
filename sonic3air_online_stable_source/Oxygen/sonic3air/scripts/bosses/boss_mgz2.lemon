@@ -581,7 +581,7 @@ function void fn08614e()
 	fn02468a()
 	A0 = backupA0
 
-	updateSpritePattern(0xffffd000, u16[A0 + 0x3a], u16[0xfffff740] * 0x10)
+	updateSpritePattern(Kosinski.UNPACK_BUFFER, u16[A0 + 0x3a], u16[0xfffff740] * 0x10)
 }
 
 
@@ -603,7 +603,7 @@ function void fn086180()
 function void fn0245fe()
 {
 	u16[0xfffff740] = 0
-	A6 = 0xffffd000
+	A6 = Kosinski.UNPACK_BUFFER
 	zeroMemory(A6, 0x1000)
 }
 
@@ -637,7 +637,7 @@ function void fn02468a()
 	D0.u16 += D2.u16
 	objA0.sprite_attributes = D0.u16
 	D2.u16 <<= 5
-	A2 = 0xffffd000 + D2.u16
+	A2 = Kosinski.UNPACK_BUFFER + D2.u16
 	fn0246da()
 
 	D1 = pop()

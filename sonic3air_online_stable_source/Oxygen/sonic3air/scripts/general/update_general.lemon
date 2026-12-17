@@ -79,6 +79,40 @@ function void GameModeControlLoop()
 
 
 //-------------------------------------------------------//
+// Extra level object slots (online play)                //
+//-------------------------------------------------------//
+
+// With three or four players online the level needs more than the 90 level object slots of the stock game: 55 further slots lie at 0xffffd000 (the Kosinski
+// unpack buffer moved to shared memory, see "Kosinski.UNPACK_BUFFER"). They are in the 64 KB RAM, so the usual 16-bit object links reach them and the sync
+// check covers them. They are updated after the 90 slots and before the 16 last ones. They are only used while a mod opens them
+// ("dynobjects.extension_open", a byte of shared memory that is set every frame) and only in a level; a marker word behind the slots says that they hold objects at all, so a level
+// that never opens them (or any other game mode) behaves exactly as before.
+constant u32 dynobjects.EXTENSION = 0xffffd000
+constant u32 dynobjects.EXTENSION_END = 0xffffdfe6		// First byte after the 55 slots (the marker word lies here)
+constant u32 dynobjects.EXTENSION_MARKER = 0x45585431
+
+
+function bool dynobjects.extensionInUse()
+{
+	return global.game_mode == 0x0c && u32[dynobjects.EXTENSION_END] == dynobjects.EXTENSION_MARKER
+}
+
+// For loops over all level object slots: the address of the slot after "address", going on in the extra slots after the 90 normal ones
+// (the loop ends when this returns "dynobjects.EXTENSION_END")
+function u32 dynobjects.nextSlot(u32 address)
+{
+	address += 0x4a
+	if (address >= 0xffffcfcb && address < dynobjects.EXTENSION)
+	{
+		if (dynobjects.extensionInUse())
+			address = dynobjects.EXTENSION
+		else
+			address = dynobjects.EXTENSION_END
+	}
+	return address
+}
+
+//-------------------------------------------------------//
 // Update objects                                        //
 //-------------------------------------------------------//
 
@@ -106,8 +140,32 @@ function void UpdateGameObjects()
 		D7 = 0x59
 		updateGameObjectLoopRenderOnly()
 
+		if (dynobjects.extensionInUse())
+		{
+			// 0xffffd000...0xffffdfe5
+			//  -> 55 extra level objects (online play with more players)
+			A0 = dynobjects.EXTENSION
+			D7 = 0x36
+			updateGameObjectLoopRenderOnly()
+			A0 = 0xffffcb2c
+		}
+
 		// 0xffffcb2c...0xffffcfcb
 		//  -> 16 last game objects (see defines_global.lemon)
+		D7 = 0x0f
+		updateGameObjectLoop()
+	}
+	else if (dynobjects.extensionInUse())
+	{
+		// The characters and the 90 normal game objects, then the 55 extra ones, then the 16 last ones
+		D7 = 0x5d
+		updateGameObjectLoop()
+
+		A0 = dynobjects.EXTENSION
+		D7 = 0x36
+		updateGameObjectLoop()
+
+		A0 = 0xffffcb2c
 		D7 = 0x0f
 		updateGameObjectLoop()
 	}
@@ -201,6 +259,12 @@ function void AllocDynamicObjectAfterA0()
 
 function bool allocDynamicObjectAfterA0()
 {
+	if (A0 >= dynobjects.EXTENSION && A0 < dynobjects.EXTENSION_END)
+	{
+		// A parent in the extra slots: look at the ones after it
+		return allocExtensionObject(A0 + 0x4a)
+	}
+
 	u32 offset = (0xffffcae2 - A0) >> 6
 	D0.u16 = u8[0x01bb16 + offset]
 	return allocDynamicObject(A0, D0.u16)
@@ -209,6 +273,12 @@ function bool allocDynamicObjectAfterA0()
 
 function bool allocDynamicObject(u32 startAddress, s8 remaining)
 {
+	if (startAddress >= dynobjects.EXTENSION && startAddress < dynobjects.EXTENSION_END)
+	{
+		// A search that starts at an object in the extra slots goes on in the extra slots
+		return allocExtensionObject(startAddress + 0x4a)
+	}
+
 	A1 = startAddress
 	D0.s16 = remaining
 	while (D0.s16 >= 0)
@@ -223,7 +293,40 @@ function bool allocDynamicObject(u32 startAddress, s8 remaining)
 		--D0.s16
 	}
 
-	// Failed
+	// Failed; if the search went through to the end of the 90 level object slots, the extra slots (online play with more players) are the next place to look
+	if (startAddress + (u32(s32(remaining)) + 1) * 0x4a >= 0xffffcae2 && startAddress >= 0xffffb0de && startAddress < 0xffffcb2c)
+		return allocExtensionObject(dynobjects.EXTENSION)
+
+	_setZeroFlagByValue(1)
+	return false
+}
+
+// Looks for a free slot in the extra level object slots, from "first" on (the zero flag is set like in "allocDynamicObject")
+function bool allocExtensionObject(u32 first)
+{
+	if (global.game_mode == 0x0c && dynobjects.extension_open)
+	{
+		if (u32[dynobjects.EXTENSION_END] != dynobjects.EXTENSION_MARKER)
+		{
+			// First use in this level
+			zeroMemory(dynobjects.EXTENSION, 0x1000)
+			u32[dynobjects.EXTENSION_END] = dynobjects.EXTENSION_MARKER
+		}
+
+		A1 = first
+		while (A1 < dynobjects.EXTENSION_END)
+		{
+			if (u32[A1] == 0)
+			{
+				D0.s16 = (dynobjects.EXTENSION_END - A1) / 0x4a - 1		// (the number of slots left behind this one, like the search of the stock slots leaves it)
+				_setZeroFlagByValue(0)
+				return true
+			}
+			A1 += 0x4a
+		}
+	}
+
+	D0.s16 = -1
 	_setZeroFlagByValue(1)
 	return false
 }

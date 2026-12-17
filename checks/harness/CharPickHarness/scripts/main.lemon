@@ -25,6 +25,12 @@ global u32 charpick.report_g
 global u32 charpick.ticks				// Updates of a level object of the harness's own: does the world still move?
 global u32 charpick.ticks0
 global u32 charpick.osc0
+global u8 charpick.pool				// More than 90 level objects: 0 not yet, 1 spawned, 2 reported
+global u32 charpick.pool_ok
+global u32 charpick.pool_ext
+global u32 charpick.pool_chain
+global u32 charpick.pool_ticks0
+global u32 charpick.canary_frame
 global u8 charpick.step				// The death steps: 1 player 1 dies, 2 player 2 dies, 3 player 2 spends the last life, 4 player 1 dies with nobody else left
 global u32 charpick.step_frame
 global u32 charpick.step_levelframe
@@ -160,6 +166,40 @@ function void CharPick.tick()
 {
 	++charpick.ticks
 }
+// The Kosinski unpack buffer used to be at 0xffffd000 (the game's own art loads write there): a pattern put there must survive art loads
+function void CharPick.canaryFill()
+{
+	for (u32 offset = 0; offset < 0x1000; offset += 4)
+		u32[0xffffd000 + offset] = 0xa5c3a5c3
+}
+
+function bool CharPick.canaryIntact()
+{
+	for (u32 offset = 0; offset < 0x1000; offset += 4)
+		if (u32[0xffffd000 + offset] != 0xa5c3a5c3)
+			return false
+	return true
+}
+
+// Takes the harness's own level objects out of the table again
+function void CharPick.clearTickers()
+{
+	u32 slot = 0xffffb128
+	for (u8 index = 0; index < 90; ++index)
+	{
+		if (u32[slot] == addressof(CharPick.tick))
+			u32[slot] = 0
+		slot += 0x4a
+	}
+	slot = 0xffffd000
+	for (u8 index = 0; index < 55; ++index)
+	{
+		if (u32[slot] == addressof(CharPick.tick))
+			u32[slot] = 0
+		slot += 0x4a
+	}
+}
+
 function void CharPick.beginMore(u8 step, u32 player)
 {
 	charpick.more = step
@@ -306,6 +346,19 @@ function void UpdateGameObjects()
 		Checks.capture("charpick-restart")
 	}
 
+	// Two players: the game's art loads must not touch 0xffffd000 any more (it is the object table's extension)
+	if (CharPick.EXPECTED_PLAYERS == 2 && charpick.report_c != 0 && charpick.canary_frame == 0 && charpick.frame >= charpick.report_c + 30)
+	{
+		charpick.canary_frame = charpick.frame
+		CharPick.canaryFill()
+		Kosinski.addToDMAQueue(0x365260, 0x3000)
+	}
+	else if (CharPick.EXPECTED_PLAYERS == 2 && charpick.canary_frame != 0 && charpick.canary_frame != 1 && charpick.frame >= charpick.canary_frame + 240)
+	{
+		Checks.report("charpick canary", 1, stringformat("intact %d", CharPick.canaryIntact() ? 1 : 0))
+		charpick.canary_frame = 1
+	}
+
 	// Two players (a Tails host with Knuckles): a starpost brings player 1 back to it, and a player with no lives returns with the next act
 	if (CharPick.EXPECTED_PLAYERS == 2 && global.characters == CHARS_TAILS_ALONE && charpick.report_c != 0 && u8[DropIn.P2 + 0x38] == CHARACTER_KNUCKLES)
 	{
@@ -444,7 +497,51 @@ function void UpdateGameObjects()
 				Checks.report("charpick spikes", 1, stringformat("p2 %d p3 %d", charpick.hit2, charpick.hit3))
 			}
 		}
-		else if (charpick.more == 8 && charpick.frame >= charpick.more_frame + 180)
+		else if (charpick.more == 8 && charpick.pool == 0 && charpick.frame >= charpick.more_frame + 60)
+		{
+			// More level objects than the 90 slots of the stock game: 100 of the harness's own objects must all find a place and all update
+			charpick.pool = 1
+			charpick.pool_ok = 0
+			charpick.pool_ext = 0
+			for (u8 count = 0; count < 100; ++count)
+			{
+				pushAll()
+				if (allocDynamicObjectStd())
+				{
+					u32[A1] = addressof(CharPick.tick)
+					++charpick.pool_ok
+					if (A1 >= 0xffffd000)
+						++charpick.pool_ext
+				}
+				popAll()
+			}
+			// A chain: each next object is looked for behind the one before (as the level's object placement does it), also in the extra slots
+			charpick.pool_chain = 0
+			pushAll()
+			if (allocDynamicObjectStd())
+			{
+				u32[A1] = addressof(CharPick.tick)
+				for (u8 link = 0; link < 5; ++link)
+				{
+					if (!allocDynamicObjectAfterA1())
+						break
+					u32[A1] = addressof(CharPick.tick)
+					++charpick.pool_chain
+				}
+			}
+			popAll()
+		}
+		else if (charpick.more == 8 && charpick.pool == 1 && charpick.frame == charpick.more_frame + 70)
+		{
+			charpick.pool_ticks0 = charpick.ticks
+		}
+		else if (charpick.more == 8 && charpick.pool == 1 && charpick.frame >= charpick.more_frame + 100)
+		{
+			charpick.pool = 2
+			Checks.report("charpick pool", 1, stringformat("alloc %d ext %d ticks %d chain %d", charpick.pool_ok >= 100 ? 1 : 0, charpick.pool_ext > 0 ? 1 : 0, (charpick.ticks - charpick.pool_ticks0) >= charpick.pool_ok * 25 ? 1 : 0, charpick.pool_chain >= 5 ? 1 : 0))
+			CharPick.clearTickers()
+		}
+		else if (charpick.more == 8 && charpick.pool == 2 && charpick.frame >= charpick.more_frame + 180)
 		{
 			// Player 1 spends the last life while players 2 and 3 play on: the level has to keep moving for them
 			pushAll()

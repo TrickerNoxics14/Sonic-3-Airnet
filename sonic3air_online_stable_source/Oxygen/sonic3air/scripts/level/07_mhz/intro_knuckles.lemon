@@ -326,7 +326,7 @@ function void fn06364e()
 		A0 = backupA0
 
 		// Remove the critters, and the object that listens to CONTROL_START
-		for (u32 address = 0xffffb128; address < 0xffffcfcb; address += 0x4a)
+		for (u32 address = 0xffffb128; address < dynobjects.EXTENSION_END; address = dynobjects.nextSlot(address))
 		{
 			A1 = address
 			if (objA1.update_address == 0x063720 || objA1.update_address == 0x063750 || objA1.update_address == 0x063682)

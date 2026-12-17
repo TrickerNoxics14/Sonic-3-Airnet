@@ -211,6 +211,19 @@ function void fn054cf4()
 {
 	A1 = 0xffffb128
 	D2 = 0x59
+	fn054cf4_shiftObjects()
+
+	if (dynobjects.extensionInUse())
+	{
+		// The extra level object slots of online play with more players
+		A1 = dynobjects.EXTENSION
+		D2 = 0x36
+		fn054cf4_shiftObjects()
+	}
+}
+
+function void fn054cf4_shiftObjects()
+{
 
 	while (D2.s16 >= 0)
 	{

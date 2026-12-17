@@ -221,6 +221,7 @@ function void fn05abc0()
 
 	zeroMemory(0xffffac00, 0x400)
 	zeroMemory(0xffffb04a, 0x1fb4)
+	zeroMemory(dynobjects.EXTENSION, 0x1000)
 
 	if (global.super_emeralds < 7)
 	{
@@ -406,6 +407,7 @@ function void fn05ad8e()
 
 	zeroMemory(0xffffac00, 0x400)
 	zeroMemory(0xffffb04a, 0x1fb4)
+	zeroMemory(dynobjects.EXTENSION, 0x1000)
 	fn05adc0()
 }
 
