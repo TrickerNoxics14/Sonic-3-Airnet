@@ -193,6 +193,86 @@ async function sessionA(relay) {
 	}
 }
 
+// ---- Q: four browsers in one game (every player has their own character, and with 3-4 players their own screen) ----
+async function sessionQ(relay) {
+	console.log('--- session Q: four browsers through the relay');
+	const code = codeForSeed(0x41);
+	const h = await startHarness({ webDir, instances: 4, seeds: [0x41, 0x52, 0x53, 0x54], basePort: 9540 });
+	try {
+		const [host, ...friends] = h.instances;
+		const query = `?relay=ws://127.0.0.1:${relay.ports.port}&p2p=off`;
+		await Promise.all(h.instances.map((b) => b.openGame(h.baseURL, query)));
+		await Promise.all(h.instances.map((b) => b.waitLog(/Ready to go/, 120000)));
+		await sleep(2000);
+		check('Q0', 'four browsers start the game and reach the main menu', (await Promise.all(h.instances.map((b) => b.toMainMenu()))).every(Boolean));
+		const r = await hostAndJoin(host, friends, query, code);
+		check('Q1', 'the host opens a lobby and three friends join it with the code (player slots 2, 3 and 4)', r.hosted && r.known && r.joined.every(Boolean) && relay.relay.core.stats.pipes === 3, `pipes ${relay.relay.core.stats.pipes}`);
+		const loaded = await startNormalGame(host, friends);
+		check('Q2', 'the host starts a new game and all three friends load the game state', loaded.every(Boolean));
+		await sleep(8000);   // title card
+		// players 1 and 3 run right and jump without stopping, players 2 and 4 stand still: the group is pulled apart, so the own screens have to start
+		const end = Date.now() + 60000;
+		while (Date.now() < end) {
+			await Promise.all([h.instances[0].hold("Right", 1500), h.instances[2].hold("Right", 1500), sleep(1500)]);
+			await Promise.all([h.instances[0].key("a", 120), h.instances[2].key("s", 120)]);
+		}
+		await sleep(6000);
+		const rows = await Promise.all(h.instances.map(async (b) => parseOnlineLog(await b.onlineLog())));
+		const pictures = [];
+		for (let i = 0; i < 4; ++i) {
+			await shot(h.instances[i], `Q_player${i + 1}`);
+			try { pictures.push(fs.readFileSync(path.join(logDir, `web_net_Q_player${i + 1}.png`))); } catch { pictures.push(null); }
+		}
+		const verdicts = rows.map((rs, i) => syncOk(rs, i === 0 ? 'host' : 'friend'));
+		check('Q3', 'all four games stay in sync for 60 s of play (no repairs, the engine compares the game memory every second)', verdicts.every((v) => v.ok), verdicts.map((v) => v.why).join(' | '));
+		const fps = rows.map((rs) => rs[rs.length - 1]?.fps ?? 0);
+		check('Q4', 'all four browsers keep a playable speed (45 frames per second or more) with four players, with or without own screens', fps.every((f) => f >= 45), `fps ${fps.join(', ')}`);
+		const distinct = new Set(pictures.filter(Boolean).map((p) => p.toString('base64'))).size;
+		check('Q5', 'the four browsers show four different pictures (each one its own player)', distinct === 4, `${distinct} different of ${pictures.filter(Boolean).length}`);
+		check('Q6', 'no desync message and no script error in any console', h.instances.every((b) => !b.hasLog(/state differs from the host|EXC|assert|Script (compile|assertion)/i)));
+	} finally {
+		await h.close();
+	}
+}
+
+// ---- PROF: where does the friend's browser spend its time when a new game starts? (a diagnostic, not a check: it prints the busiest functions of the friend's page) ----
+async function sessionProf(relay) {
+	console.log('--- session PROF: CPU profile of the friend while a new game starts');
+	const code = codeForSeed(0x41);
+	const h = await startHarness({ webDir, instances: 2, seeds: [0x41, 0x52], basePort: 9560 });
+	try {
+		const [host, friend] = h.instances;
+		const countScript = `(() => { window.__gp = {}; for (const C of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) { if (!C) continue; const o = C.prototype.getParameter; C.prototype.getParameter = function (p) { const k = String(p); window.__gp[k] = (window.__gp[k] ?? 0) + 1; return o.call(this, p); }; } })()`;
+		await friend.addScript(countScript);
+		const query = `?relay=ws://127.0.0.1:${relay.ports.port}&p2p=off`;
+		await Promise.all([host.openGame(h.baseURL, query), friend.openGame(h.baseURL, query)]);
+		await Promise.all([host.waitLog(/Ready to go/, 90000), friend.waitLog(/Ready to go/, 90000)]);
+		await sleep(2000);
+		await Promise.all([host.toMainMenu(), friend.toMainMenu()]);
+		await hostAndJoin(host, [friend], query, code);
+		await friend.send('Profiler.enable');
+		await friend.send('Profiler.setSamplingInterval', { interval: 1000 });
+		await friend.send('Profiler.start');
+		const t0 = Date.now();
+		await startNormalGame(host, [friend]);
+		await sleep(30000);
+		console.log("getParameter calls by pname: " + JSON.stringify(await friend.eval("window.__gp")));
+		const stop = await friend.send('Profiler.stop');
+		const profile = stop.result.profile;
+		const byId = new Map(profile.nodes.map((n) => [n.id, n]));
+		const self = new Map();
+		for (let i = 0; i < profile.samples.length; ++i) {
+			const node = byId.get(profile.samples[i]);
+			const name = `${node.callFrame.functionName || '(anonymous)'} ${node.callFrame.url.split('/').pop()}:${node.callFrame.lineNumber}`;
+			self.set(name, (self.get(name) ?? 0) + (profile.timeDeltas[i] ?? 0));
+		}
+		const top = [...self.entries()].sort((a, b) => b[1] - a[1]).slice(0, 25);
+		console.log(`profile of ${(Date.now() - t0) / 1000} s, total sampled ${(profile.timeDeltas.reduce((a, b) => a + b, 0) / 1e6).toFixed(1)} s`);
+		for (const [name, us] of top) console.log(`${(us / 1e6).toFixed(2).padStart(7)} s  ${name}`);
+		fs.writeFileSync(path.join(logDir, 'web_net_PROF_friend.cpuprofile'), JSON.stringify(profile));
+	} finally { await h.close(); }
+}
+
 async function sessionB(relay) {
 	console.log('--- session B: two browsers through a bad TCP line (delay, jitter, stalls)');
 	const code = codeForSeed(0x41);
@@ -2080,6 +2160,8 @@ try {
 	relay.ports = await relay.relay.start();
 	if (only.includes('A')) await sessionA(relay);
 	if (only.includes('B')) await sessionB(relay);
+	if (only.includes('Q')) await sessionQ(relay);
+	if (only.includes('PROF')) await sessionProf(relay);
 	if (only.includes('C')) await sessionC(relay);
 	if (only.includes('P') || only.includes('P1')) await sessionP1(relay);
 	if (only.includes('P') || only.includes('P2')) await sessionP2(relay);

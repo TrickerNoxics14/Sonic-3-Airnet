@@ -25,6 +25,14 @@ namespace NetplaySync
 			length == std::min<uint32>(JOIN_CHUNK_SIZE, totalSize - offset);
 	}
 
+	// How many input frames a packet for `frameNumber` may carry: the host keeps its newest 30, but a packet cannot hold more frames than there are frame numbers up to its own
+	// (frameNumber + 1), or the client refuses it as invalid. That counts right after a game starts over at frame 0 or 1: the history of the game before it must not be sent.
+	static const size_t MAX_INPUT_HISTORY_FRAMES = 30;
+	inline size_t framesToSend(size_t historySize, uint32 frameNumber)
+	{
+		return (size_t)std::min<uint64>(std::min<uint64>(historySize, MAX_INPUT_HISTORY_FRAMES), (uint64)frameNumber + 1);
+	}
+
 	inline bool matchesLoadedState(uint32 expectedFrame, uint32 expectedHash, uint32 frame, uint32 hash)
 	{
 		return expectedFrame == frame && expectedHash == hash;

@@ -913,3 +913,17 @@ stored searches to catch new copies early. Keep entries short; edit freely.
 - Search: `rg -n "0xffffb000 \+ 0x05\] (<|>=) base_state.DIED|base_state.DIED" sonic3air_online_stable_source/Oxygen/sonic3air/scripts DropInCoop/scripts`
 - Siblings: update_general.lemon:95 object loop fixed (lives.lemon override of updateGameObjectLoopRenderOnly) · maingame.lemon:1661 oscillating numbers fixed (wrapped) · maingame.lemon:2212 special scrolling fixed (wrapped) · level_water.lemon:24 water fixed (override) · level display events (aiz/hcz/mgz/fbz/soz) fixed (UpdateLevelDisplay wrapped) · capsule fn0868f8/fn086984, lbz2 fn072b46 fixed (wrapped) · signpost, ssz (IN_AIR flag of a watching player 1) fixed (flag copied from the teammate) · friendview.lemon friendViewPossible/Paused, shared camera fixed (levelGoesOn) · party.lemon stranded check against player 1 fixed (measured against the followed teammate (found by independent review)) · time over, pause-menu restart, cutscenes that walk player 1 to a spot needs ok (not covered yet)
 - Guard: K5/K6-p1view, K7-p1dead (pulled 0), K7-p1out in checks/run_checks.ps1
+
+## 2026-12-17 · state-survives-counter-reset · cpp
+- Seed: NetplayHost.cpp onFrameUpdate: the packet sent 30 input frames (kept from the game before) with frame number 1; NetplayClient refused it as INVALID (more frames than frame numbers) until frame 29, while the host stopped at frame 23 waiting for the friend: a deadlock until the host's 8 s give-up, then a repair (web_net B2, T6)
+- Broken assumption: the input history always belongs to the current timeline and never holds more frames than the frame number
+- Search: `grep -rn 'mInputHistory\|mLastSeenFrameNumber\|frameNumber < mLastSeen' sonic3air_online_stable_source/Oxygen/oxygenengine/source/oxygen/network/netplay`
+- Siblings: NetplayHost.cpp:689 fixed (history cleared when the frame counter goes back) · NetplaySyncLogic.h framesToSend fixed (packet never holds more frames than frameNumber+1) · NetplayHost.cpp mInputChecksum / mRegularChecksumFrameNumber not a bug (only shown in the developer window, not used for sync) · NetplayClient.cpp:857 INVALID packets are dropped silently suspected (a log line when a packet is refused would have shown this at once; not added)
+- Guard: core test 'sync frames: right after a new game starts over'; web_net B2 and T6b/c
+
+## 2026-12-17 · idle-frame-state-query · cpp
+- Seed: ImGuiIntegration.cpp endFrame: ImGui_ImplOpenGL3_RenderDrawData saved the whole GL state (15 glGet calls) every frame even with nothing to draw; in the browser each call waits for the graphics process: 53 of 69 s of the friend's page were spent in getParameter
+- Broken assumption: calling the render backend with an empty draw list is free
+- Search: `grep -rn 'glGetInteger\|glGetFloat\|glIsEnabled\|glGetError' sonic3air_online_stable_source/Oxygen sonic3air_online_stable_source/librmx/source --include=*.cpp`
+- Siblings: ImGuiIntegration.cpp endFrame fixed (render only when CmdListsCount > 0) · OpenGLRenderer.cpp:299,319,541 glGetIntegerv framebuffer/viewport not a bug (not called in the profile (no such pname among the counted calls))
+- Guard: web_net session PROF prints the getParameter counts by pname and the busiest functions

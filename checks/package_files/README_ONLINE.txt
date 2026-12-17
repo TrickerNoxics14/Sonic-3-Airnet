@@ -212,8 +212,8 @@ SAVING
 LIMITS
   Tested by automated checks with a small test mod as the extra character. The
   real extra-slot character mods were not tested: not every one works for
-  players 2 to 4 (see DropInCoop\README.txt). With three or four players the
-  game uses one shared camera; with two players each keeps a full screen.
+  players 2 to 4 (see DropInCoop\README.txt). Online, every player has their own screen (one shared camera at the start of Hydrocity 2, IceCap 1 and Sky Sanctuary, at bosses and in cutscenes).
+  The stage end is not shared yet: there is no countdown for the others.
   Not tested: player 2 changing character during the Angel Island 1 intro or
   in boss fights.
 
@@ -375,7 +375,7 @@ THREE / FOUR PLAYER PARTY MODE (experimental)
   Players who fall behind regroup at Sonic; extra players respawn near him.
   For online play, the host sets Maximum Players to 4 before starting a
   four-player game; friends get slots 2, 3 and 4. With two players each sees
-  their own character; three or four players share one camera. Full routes, bosses, scripted transports and
+  their own character and screen (one shared camera at bosses and cutscenes). Full routes, bosses, scripted transports and
   super/shield combinations are not fully checked yet.
 
 ONLINE RECONNECT

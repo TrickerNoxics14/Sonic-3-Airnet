@@ -687,6 +687,7 @@ bool NetplayHost::canBeginNextFrame(uint32 frameNumber)
 	// The frame number goes back to the start when a new game gets started (e.g. the host picked a save in the menu): the clients need the new game then
 	if (frameNumber < mLastSeenFrameNumber)
 	{
+		mInputHistory.clear();		// (the inputs of the game before belong to another timeline: a packet must not carry them)
 		for (PlayerConnection* connection : mPlayerConnections)
 		{
 			if (connection->isActive() && connection->mReadyForGame && mJoinPhase == JoinPhase::NONE)
@@ -947,7 +948,7 @@ void NetplayHost::onFrameUpdate(ControlsIn& controlsIn, uint32 frameNumber)
 	// Preserve slot numbers when a middle player disconnects; compacting the
 	// packet would discard player four's input after player two/three leaves.
 	const size_t numPlayers = MAX_PLAYERS;
-	const size_t numFrames = std::min<size_t>(mInputHistory.size(), 30);
+	const size_t numFrames = NetplaySync::framesToSend(mInputHistory.size(), frameNumber);
 
 	// Build packet to send to the clients
 	GameStateIncrementPacket packet;

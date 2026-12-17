@@ -9,8 +9,8 @@
 ## Features
 
 - **Up to four players online.** Everybody picks Sonic, Tails or Knuckles in the lobby (the same one as somebody else, if you like) and has their own controller, rings, score and lives. A player who dies comes back without restarting the level for the others.
-- **Screens.** With two players, each has their own screen. With three or four, everybody shares one camera for now.
-- **Still to come.** Many level mechanisms (buttons, breakable walls, most zone-specific gadgets) react only to players 1 and 2; springs, spikes and platforms work for everybody.
+- **Own screens.** Every player has their own screen that follows their own character, wherever they run in the level. At bosses and in cutscenes everybody gathers and shares one camera. With three or four players the level holds 145 objects instead of 90 (each screen keeps a guaranteed share). A few act starts (Hydrocity 2, IceCap 1, Sky Sanctuary) use one shared camera until their special scrolling ends.
+- **Still to come.** The shared stage end (a countdown for the others once the first player reaches the goal). Many level mechanisms (buttons, breakable walls, most zone-specific gadgets) react only to players 1 and 2; springs, spikes and platforms work for everybody.
 - **Lobbies that just work.** Browse the public lobby list, use **Quick Join**, or share a 6-digit code with friends for a private lobby. No setup, no port forwarding.
 - **Play anywhere.** The browser version runs on any modern desktop browser (WebAssembly). Windows and browser players share the same lobbies.
 - **Stays in sync.** Lockstep netplay keeps every game identical, compares the game state continuously and repairs any difference on its own.

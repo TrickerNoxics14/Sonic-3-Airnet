@@ -880,7 +880,8 @@ bool NetplayClient::onReceivedPacket(ReceivedPacketEvaluation& evaluation)
 		const NetplaySync::FrameHistoryDecision history = NetplaySync::evaluateFrameHistory(mNextFrameNumber, packet.mFrameNumber, historyFrameCount);
 			if (history.mStatus == NetplaySync::FrameHistoryStatus::INCOMPLETE)
 			{
-				requestStateRepair(mNextFrameNumber, "host input history does not cover the next expected frame");
+				const std::string reason = "host input history does not cover the next expected frame (packet ends at frame " + std::to_string(packet.mFrameNumber) + " and holds " + std::to_string(historyFrameCount) + " frames)";
+				requestStateRepair(mNextFrameNumber, reason.c_str());
 				return true;
 			}
 			if (history.mStatus != NetplaySync::FrameHistoryStatus::COMPLETE)

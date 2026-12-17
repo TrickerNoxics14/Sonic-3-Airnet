@@ -706,6 +706,7 @@ namespace
 			!shouldDropFriend(24.9f) && shouldDropFriend(25.0f) && !shouldGiveUpOnHost(true, 59.0f) && shouldGiveUpOnHost(true, 60.0f) && !shouldGiveUpOnHost(false, 600.0f)
 			&& DROP_AFTER_SECONDS < (float)NetConnection::TIMEOUT_SECONDS);
 
+
 		// The "away" memory: counts while silent, or while the message is fresh; a player who keeps playing in a hidden tab stops counting once its message gets old
 		AwayTracker tracker;
 		report("stall: nobody is away before a message", !tracker.isAway(0.0f) && !tracker.isAway(100.0f));
@@ -1161,6 +1162,20 @@ namespace
 				&& NetplaySync::shouldSendRepairRequest(true, 10000, 0)
 				&& NetplaySync::shouldSendRepairRequest(true, 5, 0xffffd8f0u);
 			report("sync frames: never advance over missing input history; freeze during repair, reject stale inputs and retry repair by wall clock", decisions && freezeAndResume);
+		}
+		{
+			// A game that starts over at frame 1 while the host still holds 30 input frames of the game before: the packet must not claim more frames than there are frame numbers
+			// (the friend refused such a packet as INVALID until frame 29, while the host waited for the friend at frame 23: a deadlock of seconds at every new game)
+			bool restartOk = true;
+			for (uint32 frame = 0; frame <= 29; ++frame)		// (a friend that waits for frame 1 is at most 30 frames behind)
+			{
+				const size_t count = NetplaySync::framesToSend(30, frame);
+				const auto decision = NetplaySync::evaluateFrameHistory(frame == 0 ? 0 : 1, frame, count);
+				restartOk = restartOk && count >= 1 && count <= 30 && (decision.mStatus == NetplaySync::FrameHistoryStatus::COMPLETE);
+			}
+			restartOk = restartOk && NetplaySync::framesToSend(30, 1) == 2 && NetplaySync::framesToSend(30, 100) == 30 && NetplaySync::framesToSend(5, 100) == 5
+				&& NetplaySync::evaluateFrameHistory(1, 1, 30).mStatus == NetplaySync::FrameHistoryStatus::INVALID;		// (the old behaviour: 30 frames ending at frame 1)
+			report("sync frames: right after a new game starts over (frame 1, 30 old frames in the host's history) every packet is valid for a friend that waits for frame 1", restartOk);
 		}
 
 		// Old and new versions: the join handshake tells the version of the lobby messages, a peer without it is refused as another version

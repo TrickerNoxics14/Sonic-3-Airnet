@@ -229,7 +229,11 @@ void ImGuiIntegration::endFrame()
 		ImDrawData* drawData = ImGui::GetDrawData();
 		drawData->DisplayPos.x -= mGlobalScreenOffset.x;
 		drawData->DisplayPos.y -= mGlobalScreenOffset.y;
-		ImGui_ImplOpenGL3_RenderDrawData(drawData);
+		// With nothing to draw (the normal case while playing) the backend would still save and restore the whole OpenGL state, about 15 glGet calls per frame.
+		// Each of them makes a browser wait for its graphics process (more than half of the time of a web game, and a freeze of seconds when a level loads), so skip it.
+		// (The backend brings its textures up to date on the next call that has something to draw.)
+		if (drawData->CmdListsCount > 0)
+			ImGui_ImplOpenGL3_RenderDrawData(drawData);
 	}
 	else
 	{
