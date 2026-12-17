@@ -36,7 +36,7 @@ global s16  dropin.panning2						// Camera panning of player 2 (see "DropIn.upda
 // Conditions without which the friend has no view of its own; these end it right away
 function bool DropIn.friendViewPossible()
 {
-	if (!DropIn.net() || DropIn.partyCount() > 2 || !dropin.joined)
+	if (!DropIn.net() || !dropin.joined)
 		return false
 
 	// The "Screen Zoom-in" mod resizes the screen every frame, which this view cannot work with
@@ -66,7 +66,10 @@ function bool DropIn.friendViewPossible()
 	}
 
 	// Special scrolling (like the fire in AIZ 1 or the airship in AIZ 2) can only be shown with one camera
-	if (!DropIn.isScrollingSupported())
+	bool scrollingSupported = DropIn.isScrollingSupported()
+	if (DropIn.partyCount() > 2)
+		scrollingSupported = DropIn.allViewsScrollingSupported()
+	if (!scrollingSupported)
 	{
 		dropin.dbg_reason = 6
 		return false
@@ -118,7 +121,7 @@ function void DropIn.startFriendView()
 	dropin.view_timer = 0
 	dropin.respawn_timer = 0
 	dropin.camera2_frozen = false
-	DropIn.resetView2()
+	DropIn.resetViews()
 }
 
 function void DropIn.endFriendView()
@@ -128,7 +131,7 @@ function void DropIn.endFriendView()
 	dropin.view_timer = 0
 	dropin.respawn_timer = 0
 	dropin.camera2_frozen = false
-	DropIn.resetView2()
+	DropIn.resetViews()
 }
 
 // Decides whether player 2 has a view of its own in this frame
@@ -141,12 +144,13 @@ function void DropIn.updateFriendViewState()
 	{
 		// Start only after everything was fine for a moment
 		bool ready = possible && !DropIn.friendViewPaused()
-		if (ready && tails.ai_routine != 0x06 && tails.ai_routine != 0x08)
+		// (with three or four players, nobody's own state matters: the views are for everybody, and a player who is down has a camera that waits or goes along with a teammate)
+		if (ready && DropIn.partyCount() <= 2 && tails.ai_routine != 0x06 && tails.ai_routine != 0x08)
 		{
 			dropin.dbg_reason = 2
 			ready = false
 		}
-		if (ready && !DropIn.isPlayer2Active())
+		if (ready && DropIn.partyCount() <= 2 && !DropIn.isPlayer2Active())
 		{
 			dropin.dbg_reason = 2
 			ready = false
@@ -166,7 +170,7 @@ function void DropIn.updateFriendViewState()
 
 	// Pauses only end the view if they last for a while
 	dropin.view_timer = DropIn.friendViewPaused() ? (dropin.view_timer + 1) : 0
-	dropin.respawn_timer = DropIn.isPlayer2Active() ? 0 : (dropin.respawn_timer + 1)
+	dropin.respawn_timer = (DropIn.partyCount() > 2 || DropIn.isPlayer2Active()) ? 0 : (dropin.respawn_timer + 1)
 	if (dropin.view_timer >= DropIn.VIEW_OFF_DELAY || dropin.respawn_timer >= DropIn.RESPAWN_TIMEOUT)
 		DropIn.endFriendView()
 }
@@ -317,11 +321,13 @@ function void UpdateGameObjects()
 //# address-hook(0x01bfb0)
 function void UpdateCamera()
 {
-	if (DropIn.partyCount() > 2)
+	bool many = DropIn.partyCount() > 2
+	DropIn.updateFriendViewState()
+	// Three or four players: either every player has a view of their own (the same rules as player 2's view when two play), or everybody shares one camera
+	dropin.views = many && (dropin.friend_view || dropin.views_force)
+	if (many && !dropin.views)
 	{
 		// One camera for three or four players: it looks at the middle of those who are close enough to player 1 to be on the same screen
-		if (dropin.friend_view)
-			DropIn.endFriendView()
 		u16 savedX = u16[DropIn.P1 + 0x10]
 		u16 savedY = u16[DropIn.P1 + 0x14]
 		// While player 1 is dead or out and others play on, the camera looks at one of them instead of standing still where player 1 died
@@ -377,12 +383,11 @@ function void UpdateCamera()
 		A0 = backupA0
 		return
 	}
-	DropIn.updateFriendViewState()
 
 	// Other mods with a shared camera (like Co-op Deluxe) move player 1's position towards player 2 while the camera updates,
 	// so that the camera shows both. While player 2 has its own view, player 1's camera must follow only player 1: use player 1's real position,
 	// and put player 2 at the same spot, so that a shared camera called from here has nothing to move towards.
-	bool positionsReplaced = dropin.friend_view
+	bool positionsReplaced = dropin.friend_view || dropin.views
 	u16 backupX1 = u16[DropIn.P1 + 0x10]
 	u16 backupY1 = u16[DropIn.P1 + 0x14]
 	u16 backupX2 = u16[DropIn.P2 + 0x10]
@@ -405,7 +410,14 @@ function void UpdateCamera()
 		u16[DropIn.P2 + 0x14] = backupY2
 	}
 
-	if (dropin.friend_view)
+	if (many)
+	{
+		// The cameras of the views of players 2, 3 and 4 (see "views.lemon")
+		u32 backupA0 = A0
+		DropIn.updateExtraCameras()
+		A0 = backupA0
+	}
+	else if (dropin.friend_view)
 	{
 		if (DropIn.isPlayer2Active())
 		{
@@ -464,8 +476,8 @@ function void DropIn.setupFriendView()
 	{
 		Renderer.setScrollOffsetV(0, column, camera.background.y.u16 & 0x0f)		// Plane B of the game's own scroll sets
 		Renderer.setScrollOffsetV(1, column, camera.foreground.y.u16 & 0x0f)		// Plane A of the game's own scroll sets
-		Renderer.setScrollOffsetV(2, column, dropin.view2.bg_y & 0x0f)				// Plane B of player 2's view
-		Renderer.setScrollOffsetV(3, column, dropin.view2.fg_y & 0x0f)				// Plane A of player 2's view
+		Renderer.setScrollOffsetV(2, column, dropin.drawn_bg_y & 0x0f)				// Plane B of player 2's view
+		Renderer.setScrollOffsetV(3, column, dropin.drawn_fg_y & 0x0f)				// Plane A of player 2's view
 	}
 }
 
@@ -476,18 +488,40 @@ function void UpdateLevelDisplay()
 	// Player 2's view first: this runs the zone's scrolling code with player 2's camera, the regular update below then does the same for player 1
 	// (the zones hold their level events while player 1 is dead, see "DropIn.hidePlayer1Death")
 	u8 death = DropIn.hidePlayer1Death()
-	if (dropin.friend_view)
+	bool viewsOn = DropIn.viewsOn()
+	u8 shownSlot = DropIn.localViewSlot()
+	if (viewsOn && DropIn.manyViewsActive())
+	{
+		// Three or four players: only the view that this computer shows is drawn (the planes of the others would be wasted work)
+		if (shownSlot >= 1 && DropIn.viewSlotPlayer(shownSlot) != 0)
+		{
+			if (shownSlot >= 2)
+				DropIn.enterView(shownSlot)
+			DropIn.prepareView2()
+			if (shownSlot >= 2)
+				DropIn.leaveView(shownSlot)
+		}
+	}
+	else if (dropin.friend_view)
+	{
 		DropIn.prepareView2()
+	}
 
 	base.UpdateLevelDisplay()
 	DropIn.showPlayer1Death(death)
 
 	// The level display update may have just started something this view does not support (e.g. the fire in AIZ 1)
-	if (dropin.friend_view && !DropIn.isScrollingSupported())
-		DropIn.endFriendView()
+	if (viewsOn)
+	{
+		bool supported = DropIn.isScrollingSupported()
+		if (DropIn.partyCount() > 2)
+			supported = DropIn.allViewsScrollingSupported()
+		if (!supported)
+			DropIn.endFriendView()
+	}
 
 	// The host keeps seeing the regular view (the planes are not touched at all), only the friend sees player 2's view
-	if (dropin.friend_view && DropIn.role() != 1)
+	if (DropIn.viewsOn() && DropIn.role() != 1)
 	{
 		DropIn.setupFriendView()
 		dropin.view_was_active = true

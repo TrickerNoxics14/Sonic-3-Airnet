@@ -280,3 +280,48 @@ function u16 DropIn.viewRingsFirstState(u8 slot)
 {
 	return slot == 1 ? dropin.rings2.first_state : u16[DropIn.viewBlock(slot) + 0x54]
 }
+
+
+// --- When do the views run? ---
+
+global bool dropin.views_force					// Tests: the views of three or four players are on, whatever the conditions say
+
+// Can every view show its part of the level (no special scrolling, no boss)? The scrolling code looks at the camera of "player 2", so each view is loaded for a moment.
+function bool DropIn.allViewsScrollingSupported()
+{
+	bool supported = DropIn.isScrollingSupported()
+	for (u8 slot = 2; slot < 4; ++slot)
+	{
+		if (DropIn.viewSlotPlayer(slot) == 0)
+			continue
+		DropIn.enterView(slot)
+		supported = supported && DropIn.isScrollingSupported()
+		DropIn.leaveView(slot)
+	}
+	return supported
+}
+
+// Forget what the views know about the level: player 2's alone, or those of everybody with three or four players
+function void DropIn.resetViews()
+{
+	if (DropIn.partyCount() > 2)
+		DropIn.resetAllViews()
+	else
+		DropIn.resetView2()
+}
+
+
+// --- What this computer shows ---
+
+// Do the views run (player 2's when two play, everybody's when three or four play)?
+function bool DropIn.viewsOn()
+{
+	return dropin.friend_view || dropin.views
+}
+
+// The view slot that this computer shows: 0 is the regular view of player 1 (the host), 1 player 2's, and so on
+function u8 DropIn.localViewSlot()
+{
+	u8 role = DropIn.role()
+	return role >= 1 ? min(role - 1, 3) : 0
+}

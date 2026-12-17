@@ -567,8 +567,9 @@ function void UpdateGameObjects()
 		{
 			// Players 3 and 4 far from everybody (held in place): each camera has to go to its own player
 			charpick.cams = 1
+			Checks.report("charpick auto", 1, stringformat("on %d reason %d", dropin.views ? 1 : 0, dropin.dbg_reason))
 			charpick.cams_frame = charpick.frame
-			System.setGlobalVariableValueByName("dropin.views", 1)
+			System.setGlobalVariableValueByName("dropin.views_force", 1)
 			u16[third + 0x10] = u16[DropIn.P1 + 0x10] + 0xc00
 			u16[third + 0x14] = u16[DropIn.P1 + 0x14]
 			u16[fourth + 0x10] = u16[DropIn.P1 + 0x10] + 0x600
@@ -578,6 +579,13 @@ function void UpdateGameObjects()
 		{
 			u8[third + 0x2e] = 0x03
 			u8[fourth + 0x2e] = 0x03
+			if (charpick.frame == charpick.cams_frame + 226)
+			{
+				u16[third + 0x10] = DropIn.viewCameraX(2) + u16(getScreenWidth() / 2)
+				u16[third + 0x14] = DropIn.viewCameraY(2) + 100
+			}
+			if (charpick.frame == charpick.cams_frame + 232)
+				Checks.capture("charpick-views")
 			if (charpick.frame == charpick.cams_frame + 200)
 			{
 				// Player 3 onto the first ring of its own ring window (a ring of the level, far from players 1 and 2)
@@ -605,7 +613,7 @@ function void UpdateGameObjects()
 				Checks.report("charpick camvals", 1, stringformat("%04x %04x %04x %04x %04x %04x", DropIn.viewCameraX(1), DropIn.viewCameraY(1), DropIn.viewCameraX(2), DropIn.viewCameraY(2), DropIn.viewCameraX(3), DropIn.viewCameraY(3)))
 				u8[third + 0x2e] = 0
 				u8[fourth + 0x2e] = 0
-				System.setGlobalVariableValueByName("dropin.views", 0)
+				System.setGlobalVariableValueByName("dropin.views_force", 0)
 				u16[third + 0x10] = u16[DropIn.P1 + 0x10]
 				u16[third + 0x14] = u16[DropIn.P1 + 0x14]
 				u16[fourth + 0x10] = u16[DropIn.P1 + 0x10]

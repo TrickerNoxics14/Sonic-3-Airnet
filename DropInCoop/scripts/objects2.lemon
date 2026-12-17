@@ -140,7 +140,7 @@ function void DynamicObjectsLoading()
 	// Only for levels that use the default dynamic object loading ("dynobjects.routine" is 4 then)
 	if (dynobjects.routine != 4)
 		return
-	if (dropin.friend_view)
+	if (dropin.friend_view && !DropIn.manyViewsActive())
 	{
 		DropIn.updateObjectWindow2()
 	}

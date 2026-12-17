@@ -11,6 +11,8 @@
 
 global u16 dropin.view2.fg_y		// Foreground and background camera y-positions of the lower view
 global u16 dropin.view2.bg_y
+global u16 dropin.drawn_fg_y				// What the view that this computer shows was drawn with (the view2 values belong to the view that was loaded last)
+global u16 dropin.drawn_bg_y
 global bool dropin.view2.state_valid		// Is "dropin.view2.indoors" set up? (cleared whenever the lower view gets reset)
 global bool dropin.view2.indoors			// ICZ 2: is the lower view in the indoor area, with the indoor background?
 
@@ -152,7 +154,7 @@ function u8 DropIn.getScrollProfile()
 	else if (zoneAct == 0x0701)
 	{
 		// MHZ 2: regular scrolling only, not the areas that use a different background (player 1 and 2 both)
-		if (routine == 0x00 && !(u16[0xffffb000 + 0x10] >= 0x3700 && u16[0xffffb000 + 0x14] < 0x0500) && !(u16[DropIn.P2 + 0x10] >= 0x36c0 && u16[DropIn.P2 + 0x14] < 0x0540))
+		if (routine == 0x00 && !(u16[0xffffb000 + 0x10] >= 0x3700 && u16[0xffffb000 + 0x14] < 0x0500) && !(u16[DropIn.viewPlayer() + 0x10] >= 0x36c0 && u16[DropIn.viewPlayer() + 0x14] < 0x0540))
 			return DropIn.PROFILE_MHZ2
 	}
 	else if (zoneAct == 0x0500)
@@ -491,7 +493,7 @@ function void DropIn.runScrolling2(u8 profile)
 	else if (profile == DropIn.PROFILE_HPZ)
 		{
 			// The background changes at x = 0x0ec0 of player 2's view (the same rule as in the game, see "UpdateBackground.HPZ")
-			if (u16[DropIn.P2 + 0x10] < 0x0ec0)
+			if (u16[DropIn.viewPlayer() + 0x10] < 0x0ec0)
 			{
 				D2.u16 = 0x0348
 				D3 = 0
@@ -595,8 +597,8 @@ function void DropIn.prepareView2()
 	camera.position.y.u16 = cameraY
 	u16 backupPlayerX = u16[DropIn.P1 + 0x10]
 	u16 backupPlayerY = u16[DropIn.P1 + 0x14]
-	u16[DropIn.P1 + 0x10] = u16[DropIn.P2 + 0x10]
-	u16[DropIn.P1 + 0x14] = u16[DropIn.P2 + 0x14]
+	u16[DropIn.P1 + 0x10] = u16[DropIn.viewPlayer() + 0x10]
+	u16[DropIn.P1 + 0x14] = u16[DropIn.viewPlayer() + 0x14]
 
 	DropIn.applyView2State(profile)
 
@@ -606,7 +608,9 @@ function void DropIn.prepareView2()
 	u16[DropIn.P1 + 0x14] = backupPlayerY
 
 	dropin.view2.fg_y = camera.foreground.y.u16
+	dropin.drawn_fg_y = camera.foreground.y.u16
 	dropin.view2.bg_y = camera.background.y.u16
+	dropin.drawn_bg_y = camera.background.y.u16
 
 	// Line scroll offsets of the view; they get applied in "DropIn.setupFriendView"
 	copyMemory(DropIn.SCRATCH_SCROLL2, 0xffffe000, getScreenHeight() * 4)
@@ -666,7 +670,7 @@ function void writePlanePatterns(u32 sourceAddress)
 		// Keep the original transfer semantics. A byte-count estimate is not a valid
 		// bound for column transfers (their stride is 0x80); discarding the buffer
 		// hid errors and lost unrelated pending writes. The engine validates copies.
-		bool isPlaneTable = dropin.friend_view && DropIn.role() != 1 && ((D0.u16 >= 0xc000 && D0.u16 < 0xd000) || (D0.u16 >= 0xe000 && D0.u16 < 0xf000))
+		bool isPlaneTable = DropIn.viewsOn() && DropIn.role() != 1 && ((D0.u16 >= 0xc000 && D0.u16 < 0xd000) || (D0.u16 >= 0xe000 && D0.u16 < 0xf000))
 		if (isPlaneTable)
 		{
 			// Skip the data
@@ -699,7 +703,7 @@ function void writePlanePatterns(u32 sourceAddress)
 //# address-hook(0x23b0d4)
 function void UpdateForegroundScrolling.AIZ1()
 {
-	if (!dropin.friend_view || s16(water.height.current - camera.foreground.y.u16) >= 1)
+	if (!DropIn.viewsOn() || s16(water.height.current - camera.foreground.y.u16) >= 1)
 	{
 		base.UpdateForegroundScrolling.AIZ1()
 		return
@@ -737,8 +741,8 @@ function void UpdateForegroundScrolling.AIZ1()
 // Player 2 gets the same background as player 1, so it must not be in or at the areas that cause that switch.
 function bool DropIn.isPlayer2InLavaLakeSwitchArea()
 {
-	u16 px = u16[DropIn.P2 + 0x10]
-	u16 py = u16[DropIn.P2 + 0x14]
+	u16 px = u16[DropIn.viewPlayer() + 0x10]
+	u16 py = u16[DropIn.viewPlayer() + 0x14]
 	u32 address = 0x056f88
 	for (u8 i = 0; i < 3; ++i)
 	{
@@ -754,8 +758,8 @@ function bool DropIn.isPlayer2InLavaLakeSwitchArea()
 // Player 2 gets the same background as player 1, so it must not be in or at those areas.
 function bool DropIn.isPlayer2InMarbleQuakeArea()
 {
-	u16 px = u16[DropIn.P2 + 0x10]
-	u16 py = u16[DropIn.P2 + 0x14]
+	u16 px = u16[DropIn.viewPlayer() + 0x10]
+	u16 py = u16[DropIn.viewPlayer() + 0x14]
 	if (py >= 0x0040 && py < 0x01c0 && px >= 0x3780)
 		return true
 	if (py >= 0x07c0 && py < 0x0940 && px >= 0x3480)
