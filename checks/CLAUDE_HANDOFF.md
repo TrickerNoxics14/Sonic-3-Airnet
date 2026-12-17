@@ -1220,4 +1220,4 @@ Nothing committed, pushed or published. The live web page and release v1.3.5 sti
   renamed "Rescue a Partner"), shared checkpoints and independent respawn, regroup for bosses, lives, views. One small on-screen notice remains (`DropIn.showNotice`: "EVERYBODY TOGETHER!").
 - `checks/run_zone_views.ps1` + `checks/harness/ZoneViewsHarness`: one window pretends to be an online game of four (role byte and player mask written by the script), spreads the players
   and looks through each view, per act; pictures and a 2x2 sheet per act in `checks/last_logs/zone_views`. Result: 19 of 23 acts have four distinct, non-empty views; Hydrocity 2, IceCap 1 and Sky
-  Sanctuary start in special scrolling (one shared camera there, views come later in the act, not walked); Sandopolis 1 never got player 2 to join within 40 s (not investigated: probably Tails' start state).
+  Sanctuary start in special scrolling (one shared camera there, views come later in the act, not walked); Sandopolis 1 waits for a jump press at its start (the walk now taps jump): ok, so 20 of 23 acts show four views.

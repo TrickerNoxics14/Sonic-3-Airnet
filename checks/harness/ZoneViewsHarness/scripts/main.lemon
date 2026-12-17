@@ -37,6 +37,9 @@ function void UpdateGameObjects()
 	// Pretend to be one of four computers of an online game: the engine's role byte and the mask of players
 	u8[DropIn.ROLE_ADDRESS] = zv.role
 	u8[DropIn.PLAYER_MASK_ADDRESS] = 0x0f
+	// A level may wait for the player before it hands over control (Sandopolis 1 waits for a jump press): player 1 walks right and taps jump until all four are in
+	if (zv.phase == 0 && zv.frame >= 150)
+		control.pad1 = (zv.frame % 60 < 30) ? 0x0810 : 0x0800
 	base.UpdateGameObjects()
 
 	u32 third = DropIn.partyPlayer(2)
@@ -52,7 +55,8 @@ function void UpdateGameObjects()
 		}
 		else if (zv.frame >= 2400)
 		{
-			Checks.report("zv party", 1, stringformat("missing: players %d joined %d started %d", DropIn.partyCount(), dropin.joined ? 1 : 0, global.level_started))
+			Checks.report("zv party", 1, stringformat("missing: players %d joined %d started %d control %d%d", DropIn.partyCount(), dropin.joined ? 1 : 0, global.level_started, player1.control_override, player2.control_override))
+			Checks.report("zv party where", 1, stringformat("p1 state %02x x %04x y %04x vx %04x", u8[DropIn.P1 + 5], u16[DropIn.P1 + 0x10], u16[DropIn.P1 + 0x14], u16[DropIn.P1 + 0x18]))
 			Checks.report("zv done", 1, "no party")
 			zv.phase = 4
 		}
