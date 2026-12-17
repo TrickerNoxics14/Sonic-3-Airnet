@@ -1200,3 +1200,14 @@ Nothing committed, pushed or published. The live web page and release v1.3.5 sti
 - Checks: K7-auto, K7-cams, K7-camvals, K7-objs, K7-ring, K7-pictures, K7-blocks, K5/K6-p1view, N (join with views on).
 - Not done: the stage-end countdown (plan Task 5b), boss/cutscene handling beyond the existing shared-camera fallback and regroup, time over, web build
   and web checks with the new scripts, a pass over every zone's scrolling profile with four views, per-view HUD extras.
+
+## 2026-12-17 (even later): boss fights and cutscenes with own screens
+
+- The mechanism already existed and is now tested: a boss (`level.boss_encounter` or the mod's boss tracking), a camera lock or any scene the views cannot show ends the
+  views; everybody shares one camera and players 3/4 (`partyActorUpdate`) and player 2 (boss: `dropin.regroup_pending`) are brought to player 1. New: the card
+  "EVERYBODY TOGETHER!" (team card 11) when the views end while somebody is far from the group (`DropIn.anyoneFarFromTheGroup`, `endFriendView`).
+- Checks K7-boss and K7-scene (stand-in boss object, then player 1's camera lock; players 2-4 far apart; expect: views off, everybody within a screen of player 1,
+  card shown, views back afterwards).
+- Stage H (local boss scenes) has been broken since commit 7251390: `checks/harness/BossHarness/scripts/main.lemon:329` calls `DropIn.allPartyPlayersActive`,
+  which the split-screen removal deleted. Not touched.
+- Who triggers a boss is still player 1's camera (level events look at it): a boss waits until player 1 gets there.

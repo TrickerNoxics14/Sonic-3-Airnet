@@ -31,6 +31,15 @@ global u32 charpick.pool_ext
 global u32 charpick.pool_chain
 global u8 charpick.cams					// Every player has a camera of their own: 0 not yet, 1 players 3 and 4 held far away, 2 reported
 global u32 charpick.cams_frame
+global u32 charpick.boss_stand_in
+global u8 charpick.scene				// Boss and cutscene moments with the players far apart: 0 not yet, 1 spread out, 2 boss, 3 after the boss, 4 spread out, 5 cutscene, 6 after it, 7 done
+global u32 charpick.scene_frame
+global u8 charpick.boss_off
+global u8 charpick.boss_card
+global u8 charpick.cut_card
+global u8 charpick.boss_near
+global u8 charpick.cut_off
+global u8 charpick.cut_near
 global u16 charpick.ring_before
 global u8 charpick.ring_set
 global u32 charpick.pool_ticks0
@@ -220,6 +229,37 @@ function u32 CharPick.objectsAround(u32 player)
 		slot += 0x4a
 	}
 	return count
+}
+
+// Players 2, 3 and 4 far from player 1 and each other, and held there (still, no input)
+function void CharPick.spreadOut(u32 third, u32 fourth)
+{
+	u16[DropIn.P2 + 0x10] = u16[DropIn.P1 + 0x10] + 0x500
+	u16[DropIn.P2 + 0x14] = u16[DropIn.P1 + 0x14]
+	u16[third + 0x10] = u16[DropIn.P1 + 0x10] + 0xc00
+	u16[third + 0x14] = u16[DropIn.P1 + 0x14]
+	u16[fourth + 0x10] = u16[DropIn.P1 + 0x10] + 0x800
+	u16[fourth + 0x14] = u16[DropIn.P1 + 0x14]
+}
+
+function void CharPick.holdPlayers(u32 third, u32 fourth, u8 flags)
+{
+	u8[DropIn.P2 + 0x2e] = flags
+	u8[third + 0x2e] = flags
+	u8[fourth + 0x2e] = flags
+}
+
+// 1 for each of players 2, 3 and 4 that is within a screen of player 1 (bit 0: player 2, bit 1: player 3, bit 2: player 4)
+function u8 CharPick.nearPlayer1(u32 third, u32 fourth)
+{
+	u8 result = 0
+	if (abs(s16(u16[DropIn.P2 + 0x10] - u16[DropIn.P1 + 0x10])) < 0xc8 && abs(s16(u16[DropIn.P2 + 0x14] - u16[DropIn.P1 + 0x14])) < 0x70)
+		result |= 1
+	if (abs(s16(u16[third + 0x10] - u16[DropIn.P1 + 0x10])) < 0xc8 && abs(s16(u16[third + 0x14] - u16[DropIn.P1 + 0x14])) < 0x70)
+		result |= 2
+	if (abs(s16(u16[fourth + 0x10] - u16[DropIn.P1 + 0x10])) < 0xc8 && abs(s16(u16[fourth + 0x14] - u16[DropIn.P1 + 0x14])) < 0x70)
+		result |= 4
+	return result
 }
 
 function void CharPick.beginMore(u8 step, u32 player)
@@ -622,7 +662,84 @@ function void UpdateGameObjects()
 				charpick.cams = 2
 			}
 		}
-		else if (charpick.more == 8 && charpick.pool == 2 && charpick.cams == 2 && charpick.frame >= charpick.more_frame + 180)
+		else if (charpick.more == 8 && charpick.cams == 2 && charpick.scene == 0 && charpick.frame >= charpick.cams_frame + 270)
+		{
+			// Player 4 spent the last life earlier in this scenario: back in for these checks
+			System.setGlobalVariableValueByName("dropin.out_mask", u8(System.getGlobalVariableValueByName("dropin.out_mask")) & 0xf7)
+			System.setGlobalVariableValueByName("dropin.lives4", 3)
+			System.setGlobalVariableValueByName("dropin.dead4", 0)
+			DropIn.partyRespawn(3, false)
+			// A boss: everybody far apart, then the boss view starts (the game itself does that with its boss object; here a stand-in object of the mod's boss tracking)
+			charpick.scene = 1
+			charpick.scene_frame = charpick.frame
+			CharPick.spreadOut(third, fourth)
+			pushAll()
+			if (allocDynamicObjectStd())
+				u32[A1] = addressof(CharPick.tick)
+			charpick.boss_stand_in = A1
+			popAll()
+		}
+		else if (charpick.more == 8 && charpick.scene == 1)
+		{
+			CharPick.holdPlayers(third, fourth, 0x03)
+			if (charpick.frame >= charpick.scene_frame + 100)
+			{
+				CharPick.holdPlayers(third, fourth, 0)
+				System.setGlobalVariableValueByName("dropin.boss_object", charpick.boss_stand_in)
+				System.setGlobalVariableValueByName("dropin.boss_zone", global.zone_act)
+				charpick.scene = 2
+				charpick.scene_frame = charpick.frame
+			}
+		}
+		else if (charpick.more == 8 && charpick.scene == 2 && charpick.frame == charpick.scene_frame + 20)
+		{
+			charpick.boss_card = (dropin.team_card == 11 && dropin.team_card_timer > 0) ? 1 : 0
+		}
+		else if (charpick.more == 8 && charpick.scene == 2 && charpick.frame >= charpick.scene_frame + 240)
+		{
+			charpick.boss_off = dropin.views ? 0 : 1
+			charpick.boss_near = CharPick.nearPlayer1(third, fourth)
+			System.setGlobalVariableValueByName("dropin.boss_object", 0)
+			charpick.scene = 3
+			charpick.scene_frame = charpick.frame
+		}
+		else if (charpick.more == 8 && charpick.scene == 3 && charpick.frame >= charpick.scene_frame + 150)
+		{
+			Checks.report("charpick boss", 1, stringformat("off %d near %d back %d card %d", charpick.boss_off, charpick.boss_near, dropin.views ? 1 : 0, charpick.boss_card))
+			charpick.scene = 4
+			charpick.scene_frame = charpick.frame
+			CharPick.spreadOut(third, fourth)
+		}
+		else if (charpick.more == 8 && charpick.scene == 4)
+		{
+			CharPick.holdPlayers(third, fourth, 0x03)
+			if (charpick.frame >= charpick.scene_frame + 100)
+			{
+				// A cutscene: player 1's camera is locked
+				CharPick.holdPlayers(third, fourth, 0)
+				player1.camera_lock = 0xff
+				charpick.scene = 5
+				charpick.scene_frame = charpick.frame
+			}
+		}
+		else if (charpick.more == 8 && charpick.scene == 5 && charpick.frame == charpick.scene_frame + 100)
+		{
+			charpick.cut_card = (dropin.team_card == 11 && dropin.team_card_timer > 0) ? 1 : 0
+		}
+		else if (charpick.more == 8 && charpick.scene == 5 && charpick.frame >= charpick.scene_frame + 300)
+		{
+			charpick.cut_off = dropin.views ? 0 : 1
+			charpick.cut_near = CharPick.nearPlayer1(third, fourth)
+			player1.camera_lock = 0
+			charpick.scene = 6
+			charpick.scene_frame = charpick.frame
+		}
+		else if (charpick.more == 8 && charpick.scene == 6 && charpick.frame >= charpick.scene_frame + 150)
+		{
+			Checks.report("charpick scene", 1, stringformat("off %d near %d back %d card %d", charpick.cut_off, charpick.cut_near, dropin.views ? 1 : 0, charpick.cut_card))
+			charpick.scene = 7
+		}
+		else if (charpick.more == 8 && charpick.pool == 2 && charpick.cams == 2 && charpick.scene == 7 && charpick.frame >= charpick.more_frame + 180)
 		{
 			// Player 1 spends the last life while players 2 and 3 play on: the level has to keep moving for them
 			pushAll()

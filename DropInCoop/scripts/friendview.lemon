@@ -127,6 +127,12 @@ function void DropIn.startFriendView()
 
 function void DropIn.endFriendView()
 {
+	// The views end for a boss fight or a cutscene (everybody shares one camera): those who are far away are brought to the group, and everybody is told why
+	if (dropin.friend_view && DropIn.partyCount() > 2 && DropIn.anyoneFarFromTheGroup())
+	{
+		dropin.team_card = 11
+		dropin.team_card_timer = 150
+	}
 	++dropin.dbg_toggle
 	dropin.friend_view = false
 	dropin.view_timer = 0

@@ -344,3 +344,23 @@ function u8 DropIn.localViewSlot()
 		slot = 1
 	return slot
 }
+
+
+// --- Boss fights and cutscenes: everybody on one screen ---
+
+// Is somebody too far from player 1 (or from the player the shared camera follows) to be on the same screen?
+function bool DropIn.anyoneFarFromTheGroup()
+{
+	u32 focus = DropIn.P1
+	if (DropIn.levelGoesOn())
+		focus = DropIn.teamPlayer(DropIn.aliveTeammate(0))
+	for (u8 slot = 1; slot < 4; ++slot)
+	{
+		u32 player = DropIn.viewSlotPlayer(slot)
+		if (player == 0 || player == focus || u8[player + 5] >= base_state.DIED)
+			continue
+		if (abs(s16(u16[player + 0x10] - u16[focus + 0x10])) > getScreenWidth() / 2 - 40 || abs(s16(u16[player + 0x14] - u16[focus + 0x14])) > getScreenHeight() / 2 - 32)
+			return true
+	}
+	return false
+}

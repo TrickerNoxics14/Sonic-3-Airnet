@@ -190,7 +190,7 @@ function void DropIn.drawTeamFeatures()
 		Renderer.drawText(DropIn.FONT, centerX, 40, stringformat("RING INSURANCE x%d", dropin.team_insurance_charges), 0x80ffffff, 5, 0, 0xee01, false)
 	if (dropin.team_card_timer > 0)
 	{
-		string card = dropin.team_card == 1 ? "TEAM COMBO!" : dropin.team_card == 2 ? "BOSS TEAM VICTORY!" : dropin.team_card == 3 ? "RESCUE SQUAD!" : dropin.team_card == 4 ? "BUDDY LAUNCH CREW!" : dropin.team_card == 5 ? "RING INSURANCE SAVED YOU!" : dropin.team_card == 6 ? "ACT BLOOPER: RINGS? WHAT RINGS?" : dropin.team_card == 8 ? "TEAM POWER UP!" : dropin.team_card == 9 ? "TEAM BOSS PHASE!" : dropin.team_card == 10 ? "BOSS BUDDIES AWARD!" : "TEAMWORK AWARD!"
+		string card = dropin.team_card == 1 ? "TEAM COMBO!" : dropin.team_card == 2 ? "BOSS TEAM VICTORY!" : dropin.team_card == 3 ? "RESCUE SQUAD!" : dropin.team_card == 4 ? "BUDDY LAUNCH CREW!" : dropin.team_card == 5 ? "RING INSURANCE SAVED YOU!" : dropin.team_card == 6 ? "ACT BLOOPER: RINGS? WHAT RINGS?" : dropin.team_card == 8 ? "TEAM POWER UP!" : dropin.team_card == 9 ? "TEAM BOSS PHASE!" : dropin.team_card == 10 ? "BOSS BUDDIES AWARD!" : dropin.team_card == 11 ? "EVERYBODY TOGETHER!" : "TEAMWORK AWARD!"
 		s16 cardY = DropIn.viewsOn() ? 54 : getScreenHeight() / 2 - 8
 		Renderer.drawText(DropIn.FONT, centerX, cardY, card, 0xffffd060, 5, 0, 0xee10, false)
 	}
