@@ -610,6 +610,7 @@ function void UpdateGameObjects()
 				Checks.report("charpick cams", 1, stringformat("near %d %d %d", near2, near3, near4))
 				Checks.report("charpick ring", 1, stringformat("set %d collected %d", charpick.ring_set, DropIn.partyRings(2) > charpick.ring_before ? 1 : 0))
 				Checks.report("charpick objs", 1, stringformat("around player 3: %d", CharPick.objectsAround(third) > 0 ? 1 : 0))
+				Checks.report("charpick blocks", 1, stringformat("ok %d", (DropIn.viewBlock(2) == 0x8f3000 && DropIn.viewBlock(3) == 0x8f3080) ? 1 : 0))
 				Checks.report("charpick camvals", 1, stringformat("%04x %04x %04x %04x %04x %04x", DropIn.viewCameraX(1), DropIn.viewCameraY(1), DropIn.viewCameraX(2), DropIn.viewCameraY(2), DropIn.viewCameraX(3), DropIn.viewCameraY(3)))
 				u8[third + 0x2e] = 0
 				u8[fourth + 0x2e] = 0

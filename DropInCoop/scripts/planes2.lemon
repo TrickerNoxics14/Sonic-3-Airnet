@@ -13,6 +13,7 @@ global u16 dropin.view2.fg_y		// Foreground and background camera y-positions of
 global u16 dropin.view2.bg_y
 global u16 dropin.drawn_fg_y				// What the view that this computer shows was drawn with (the view2 values belong to the view that was loaded last)
 global u16 dropin.drawn_bg_y
+global u8 dropin.prepare_slot				// The view that "DropIn.prepareView2" works for (three or four players: every view, on every computer)
 global bool dropin.view2.state_valid		// Is "dropin.view2.indoors" set up? (cleared whenever the lower view gets reset)
 global bool dropin.view2.indoors			// ICZ 2: is the lower view in the indoor area, with the indoor background?
 
@@ -608,16 +609,22 @@ function void DropIn.prepareView2()
 	u16[DropIn.P1 + 0x14] = backupPlayerY
 
 	dropin.view2.fg_y = camera.foreground.y.u16
-	dropin.drawn_fg_y = camera.foreground.y.u16
 	dropin.view2.bg_y = camera.background.y.u16
-	dropin.drawn_bg_y = camera.background.y.u16
 
-	// Line scroll offsets of the view; they get applied in "DropIn.setupFriendView"
-	copyMemory(DropIn.SCRATCH_SCROLL2, 0xffffe000, getScreenHeight() * 4)
+	// With three or four players this runs for every view, on every computer; only the one that this computer shows is kept and drawn
+	bool shown = !DropIn.manyViewsActive() || dropin.prepare_slot == DropIn.localViewSlot()
+	if (shown)
+	{
+		dropin.drawn_fg_y = camera.foreground.y.u16
+		dropin.drawn_bg_y = camera.background.y.u16
 
-	// Plane content of the view
-	DropIn.fillPlaneView(0xc000, 0xffff8008, dropin.view2.fg_y, getScreenHeight(), false, true)
-	DropIn.fillPlaneView(0xe000, 0xffff800a, dropin.view2.bg_y, getScreenHeight(), false, false)
+		// Line scroll offsets of the view; they get applied in "DropIn.setupFriendView"
+		copyMemory(DropIn.SCRATCH_SCROLL2, 0xffffe000, getScreenHeight() * 4)
+
+		// Plane content of the view
+		DropIn.fillPlaneView(0xc000, 0xffff8008, dropin.view2.fg_y, getScreenHeight(), false, true)
+		DropIn.fillPlaneView(0xe000, 0xffff800a, dropin.view2.bg_y, getScreenHeight(), false, false)
+	}
 
 	// Restore
 	copyMemory(0xffffee00, DropIn.SCRATCH_STATE_A, 0x200)

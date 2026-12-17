@@ -121,6 +121,7 @@ function void DropIn.startFriendView()
 	dropin.view_timer = 0
 	dropin.respawn_timer = 0
 	dropin.camera2_frozen = false
+	dropin.views = DropIn.partyCount() > 2 && dropin.views_force
 	DropIn.resetViews()
 }
 
@@ -131,6 +132,7 @@ function void DropIn.endFriendView()
 	dropin.view_timer = 0
 	dropin.respawn_timer = 0
 	dropin.camera2_frozen = false
+	dropin.views = DropIn.partyCount() > 2 && dropin.views_force
 	DropIn.resetViews()
 }
 
@@ -285,7 +287,9 @@ function void DropIn.updateCamera2()
 	A1 = 0xffffee64
 	A2 = 0xffffee1c
 	A4 = 0xffffee06
-	D3.u16 = camera.yoffset.tails
+	D3.u16 = 0x60			// (the look up or down offset that the game keeps is player 2's: the other views stay level)
+	if (DropIn.viewPlayer() == u32(DropIn.P2))
+		D3.u16 = camera.yoffset.tails
 	UpdateCameraPositionY()
 
 	globalCameraOffsetX = backupOffsetX
@@ -379,7 +383,8 @@ function void UpdateCamera()
 		u16[DropIn.P1 + 0x14] = savedY
 		// The cameras of the views of players 2, 3 and 4 run as well (see "views.lemon"), whether they are shown or not
 		u32 backupA0 = A0
-		DropIn.updateExtraCameras()
+		if (DropIn.net())
+			DropIn.updateExtraCameras()
 		A0 = backupA0
 		return
 	}
@@ -492,14 +497,17 @@ function void UpdateLevelDisplay()
 	u8 shownSlot = DropIn.localViewSlot()
 	if (viewsOn && DropIn.manyViewsActive())
 	{
-		// Three or four players: only the view that this computer shows is drawn (the planes of the others would be wasted work)
-		if (shownSlot >= 1 && DropIn.viewSlotPlayer(shownSlot) != 0)
+		// Three or four players: the scrolling code runs for every view on every computer (so that the game stays the same everywhere); only the view that this computer shows is drawn
+		for (u8 slot = 1; slot < 4; ++slot)
 		{
-			if (shownSlot >= 2)
-				DropIn.enterView(shownSlot)
+			if (DropIn.viewSlotPlayer(slot) == 0)
+				continue
+			if (slot >= 2)
+				DropIn.enterView(slot)
+			dropin.prepare_slot = slot
 			DropIn.prepareView2()
-			if (shownSlot >= 2)
-				DropIn.leaveView(shownSlot)
+			if (slot >= 2)
+				DropIn.leaveView(slot)
 		}
 	}
 	else if (dropin.friend_view)

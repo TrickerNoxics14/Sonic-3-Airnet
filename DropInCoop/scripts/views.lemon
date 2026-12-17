@@ -37,7 +37,7 @@ function u32 DropIn.viewPlayer()
 
 function u32 DropIn.viewBlock(u8 slot)
 {
-	return DropIn.VIEW_STORE + (slot - 2) * 0x80
+	return DropIn.VIEW_STORE + u32(slot - 2) * 0x80		// (u32 on purpose: without it Lemon does the whole sum in 8 bits and returns 0 or 0x80)
 }
 
 // The player of a view slot (0: there is none)
@@ -135,7 +135,16 @@ function void DropIn.updateViewCamera(u8 slot)
 {
 	u32 player = DropIn.viewSlotPlayer(slot)
 	if (player == 0)
+	{
+		// Nobody there (any more): whoever comes next starts from scratch
+		if (slot >= 2)
+		{
+			u32 block = DropIn.viewBlock(slot)
+			for (u32 offset = 0; offset < 0x80; offset += 4)
+				u32[block + offset] = 0
+		}
 		return
+	}
 	if (slot >= 2)
 		DropIn.enterView(slot)
 
@@ -143,7 +152,7 @@ function void DropIn.updateViewCamera(u8 slot)
 	u32 target = player
 	bool active = DropIn.isViewPlayerActive(slot, player)
 	bool following = false
-	if (!active && slot >= 2 && DropIn.isOut(slot))
+	if (!active && DropIn.isOut(slot))
 	{
 		u8 mate = DropIn.aliveTeammate(slot)
 		if (mate != 0xff)
@@ -165,6 +174,10 @@ function void DropIn.updateViewCamera(u8 slot)
 			dropin.camera2_frozen = false
 			dropin.camera2_initialized = false
 			dropin.panning2 = 0
+			// (the object window, ring window and plane state belong to the old place)
+			dropin.om2.valid = false
+			dropin.rings2.valid = false
+			dropin.view2.state_valid = false
 		}
 		dropin.camera2_following = following
 		dropin.view_player = target
@@ -323,5 +336,11 @@ function bool DropIn.viewsOn()
 function u8 DropIn.localViewSlot()
 {
 	u8 role = DropIn.role()
-	return role >= 1 ? min(role - 1, 3) : 0
+	u8 slot = 0
+	if (role >= 1)
+		slot = min(role - 1, 3)
+	// A view whose player is not there (yet) is not shown: this computer shows player 2's until it is
+	if (slot >= 2 && DropIn.viewSlotPlayer(slot) == 0)
+		slot = 1
+	return slot
 }
