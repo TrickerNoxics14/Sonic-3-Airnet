@@ -204,6 +204,7 @@ private:
 	bool mLobbyPingLogged = false;
 	uint32 mRepairRequestedFrame = 0;
 	uint32 mRepairRequestTicks = 0;
+	uint32 mInvalidPacketLogTicks = 0;
 	int mDesyncCount = 0;
 	uint32 mLastSyncOkFrame = 0;
 

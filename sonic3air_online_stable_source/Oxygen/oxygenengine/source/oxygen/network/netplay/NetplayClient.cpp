@@ -885,7 +885,16 @@ bool NetplayClient::onReceivedPacket(ReceivedPacketEvaluation& evaluation)
 				return true;
 			}
 			if (history.mStatus != NetplaySync::FrameHistoryStatus::COMPLETE)
+			{
+				// (INVALID: refused. Said at most once every 5 seconds: a host that sends packets like that for long would otherwise fill the log, and a silent refusal looks like a frozen game)
+				const uint32 now = SDL_GetTicks();
+				if (now - mInvalidPacketLogTicks > 5000 || mInvalidPacketLogTicks == 0)
+				{
+					mInvalidPacketLogTicks = std::max<uint32>(now, 1);
+					RMX_LOG_INFO("Netplay client: refused a host packet (it ends at frame " << packet.mFrameNumber << " and claims " << historyFrameCount << " frames, this game expects frame " << mNextFrameNumber << ")");
+				}
 				return true;
+			}
 			const size_t numFramesToCopy = history.mFramesToAppend;
 
 			for (int k = 0; k < (int)numFramesToCopy; ++k)
