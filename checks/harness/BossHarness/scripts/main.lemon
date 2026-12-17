@@ -66,6 +66,20 @@ function bool InitBoss(u32 returnAddress, bool useScreenExtend)
 
 // Start through the normal level initializer so cameras, graphics and object streaming
 // agree with the chosen approach position. Runtime x-only teleports skip that setup.
+// Everybody in the party stands (the mod's own helper for this was removed with the old team features)
+function bool Checks.allPartyActive()
+{
+	for (u8 index = 0; index < 4; ++index)
+	{
+		u32 player = DropIn.teamPlayer(index)
+		if (index >= 2 && player == 0)
+			continue
+		if (player == 0 || u8[player + 5] != base_state.NORMAL)
+			return false
+	}
+	return true
+}
+
 function bool Checks.bossFightActive()
 {
 	return DropIn.bossViewActive() || Checks.bossHits() > 0
@@ -326,7 +340,7 @@ function void UpdateGameObjects()
 		}
 		if (Checks.bossFightActive())
 			++checks.combatFrames
-		if (Checks.bossFightActive() && DropIn.allPartyPlayersActive())
+		if (Checks.bossFightActive() && Checks.allPartyActive())
 		{
 			checks.partyCombatFrames = min(checks.partyCombatFrames + 1, 0xffff)
 			checks.partyBossFrames = min(checks.partyBossFrames + 1, 30)
@@ -338,7 +352,7 @@ function void UpdateGameObjects()
 			checks.partyCombatFrames = 0
 			checks.partyBossFrames = 0
 		}
-		if (checks.partyBossFrames == 30 && checks.partyCombatFrames >= 30 && !checks.partyCaptured && DropIn.allPartyPlayersActive() && Checks.allBossActorsReady())
+		if (checks.partyBossFrames == 30 && checks.partyCombatFrames >= 30 && !checks.partyCaptured && Checks.allPartyActive() && Checks.allBossActorsReady())
 		{
 			checks.partyCaptured = true
 			checks.partyCountAtCapture = DropIn.partyCount()
@@ -366,7 +380,7 @@ function void UpdateGameObjects()
 			u32 p3raw = dropin.party3
 			u32 p4raw = dropin.party4
 			Checks.report("diag party actors", 1, stringformat("raw %08x/%08x code %08x/%08x state %02x/%02x", p3raw, p4raw, p3raw != 0 ? u32[p3raw] : 0, p4raw != 0 ? u32[p4raw] : 0, p3raw != 0 ? u8[p3raw + 5] : 0xff, p4raw != 0 ? u8[p4raw + 5] : 0xff))
-			Checks.report("diag boss active", 1, stringformat("f%d active%d states %02x/%02x/%02x/%02x", checks.frame, DropIn.allPartyPlayersActive(), u8[DropIn.P1 + 5], u8[DropIn.P2 + 5], p3raw != 0 ? u8[p3raw + 5] : 0xff, p4raw != 0 ? u8[p4raw + 5] : 0xff))
+			Checks.report("diag boss active", 1, stringformat("f%d active%d states %02x/%02x/%02x/%02x", checks.frame, Checks.allPartyActive(), u8[DropIn.P1 + 5], u8[DropIn.P2 + 5], p3raw != 0 ? u8[p3raw + 5] : 0xff, p4raw != 0 ? u8[p4raw + 5] : 0xff))
 			Checks.report("diag sprite visible", 1, stringformat("f%d flags %02x/%02x/%02x/%02x tails%02x", checks.frame, u8[DropIn.P1 + 4], u8[DropIn.P2 + 4], p3raw != 0 ? u8[p3raw + 4] : 0, p4raw != 0 ? u8[p4raw + 4] : 0, tails.ai_routine))
 		}
 
