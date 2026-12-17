@@ -202,6 +202,24 @@ function void CharPick.clearTickers()
 	}
 }
 
+// How many level objects (not players, not the harness's own) are within 0x300 pixels of a player
+function u32 CharPick.objectsAround(u32 player)
+{
+	u32 count = 0
+	u16 x = u16[player + 0x10]
+	u32 slot = 0xffffb128
+	for (u8 index = 0; index < 145; ++index)
+	{
+		if (index == 90)
+			slot = 0xffffd000
+		u32 update = u32[slot]
+		if (update != 0 && update != addressof(CharPick.tick) && slot != DropIn.partyPlayer(2) && slot != DropIn.partyPlayer(3) && abs(s16(u16[slot + 0x10] - x)) < 0x300 && (u8[slot + 4] & render_flag.WORLD) != 0)
+			++count
+		slot += 0x4a
+	}
+	return count
+}
+
 function void CharPick.beginMore(u8 step, u32 player)
 {
 	charpick.more = step
@@ -549,7 +567,7 @@ function void UpdateGameObjects()
 			charpick.cams = 1
 			charpick.cams_frame = charpick.frame
 			System.setGlobalVariableValueByName("dropin.views", 1)
-			u16[third + 0x10] = u16[DropIn.P1 + 0x10] + 0x300
+			u16[third + 0x10] = u16[DropIn.P1 + 0x10] + 0xc00
 			u16[third + 0x14] = u16[DropIn.P1 + 0x14]
 			u16[fourth + 0x10] = u16[DropIn.P1 + 0x10] + 0x600
 			u16[fourth + 0x14] = u16[DropIn.P1 + 0x14]
@@ -568,6 +586,7 @@ function void UpdateGameObjects()
 					watched = DropIn.teamPlayer(DropIn.aliveTeammate(3))		// (player 4 is out of lives here and watches a teammate)
 				u8 near4 = abs(s32(DropIn.viewCameraX(3)) + half - s32(u16[watched + 0x10])) < 128 ? 1 : 0
 				Checks.report("charpick cams", 1, stringformat("near %d %d %d", near2, near3, near4))
+				Checks.report("charpick objs", 1, stringformat("around player 3: %d", CharPick.objectsAround(third) > 0 ? 1 : 0))
 				Checks.report("charpick camvals", 1, stringformat("%04x %04x %04x %04x %04x %04x", DropIn.viewCameraX(1), DropIn.viewCameraY(1), DropIn.viewCameraX(2), DropIn.viewCameraY(2), DropIn.viewCameraX(3), DropIn.viewCameraY(3)))
 				u8[third + 0x2e] = 0
 				u8[fourth + 0x2e] = 0

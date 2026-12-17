@@ -10,7 +10,7 @@
 // A view has a number ("slot"): 1 = player 2, 2 = player 3, 3 = player 4. Slot 1 is what the game's player 2 variables hold when no other view is loaded.
 // The state of the views of slots 2 and 3 lies in shared memory. Every computer runs the same camera code, so this state is the same everywhere.
 
-constant u32 DropIn.VIEW_STORE = 0x8f3000		// One block of 0x40 bytes for each of the slots 2 and 3
+constant u32 DropIn.VIEW_STORE = 0x8f3000		// One block of 0x80 bytes for each of the slots 2 and 3
 constant u32 DropIn.VIEW_BACKUP = 0x8f3100		// Player 2's own state, while the view of another player is loaded
 
 // Layout of a block
@@ -20,7 +20,10 @@ constant u32 DropIn.VIEW_LOCK = 0x0c			// 2 bytes of 0xffffee28 (the camera lock
 constant u32 DropIn.VIEW_POSITION = 0x10		// 24 bytes of 0xffffee60 (camera, foreground and background positions)
 constant u32 DropIn.VIEW_BOTTOM = 0x28			// dropin.bottom2
 constant u32 DropIn.VIEW_PANNING = 0x2a			// dropin.panning2
-constant u32 DropIn.VIEW_FLAGS = 0x2c			// bit 0 "initialized", bit 1 "frozen"
+constant u32 DropIn.VIEW_FLAGS = 0x2c			// bit 0 "initialized", bit 1 "frozen", bit 2 "following a teammate"
+constant u32 DropIn.VIEW_WINDOW = 0x30			// The object window of the view (see "objects2.lemon"): valid 0x30, begin address 0x34, end address 0x38, respawn begin 0x3c and end 0x3e, area start 0x40 and 0x42, despawn position 0x44 and 0x46
+constant u32 DropIn.VIEW_RINGS = 0x48			// The ring window of the view (see "rings2.lemon"): valid 0x48, first 0x4c, last 0x50, first state 0x54
+constant u32 DropIn.VIEW_PLANES = 0x58			// The plane state of the view (see "planes2.lemon"): foreground y 0x58, background y 0x5a, state valid 0x5c, indoors 0x5d
 
 global bool dropin.camera2_following					// The view follows a teammate, because its own player is out (bit 2 of the flags of a block)
 global u32 dropin.view_player					// The player whose view is loaded in the player 2 variables right now (0: player 2)
@@ -34,7 +37,7 @@ function u32 DropIn.viewPlayer()
 
 function u32 DropIn.viewBlock(u8 slot)
 {
-	return DropIn.VIEW_STORE + (slot - 2) * 0x40
+	return DropIn.VIEW_STORE + (slot - 2) * 0x80
 }
 
 // The player of a view slot (0: there is none)
@@ -54,6 +57,23 @@ function void DropIn.storeViewState(u32 block)
 	u16[block + DropIn.VIEW_BOTTOM] = dropin.bottom2
 	s16[block + DropIn.VIEW_PANNING] = dropin.panning2
 	u8[block + DropIn.VIEW_FLAGS] = (dropin.camera2_initialized ? 1 : 0) | (dropin.camera2_frozen ? 2 : 0) | (dropin.camera2_following ? 4 : 0)
+	u8[block + 0x30] = dropin.om2.valid ? 1 : 0
+	u32[block + 0x34] = dropin.om2.addr_begin
+	u32[block + 0x38] = dropin.om2.addr_end
+	u16[block + 0x3c] = dropin.om2.respawn_begin
+	u16[block + 0x3e] = dropin.om2.respawn_end
+	u16[block + 0x40] = dropin.om2.areastart_x
+	u16[block + 0x42] = dropin.om2.areastart_y
+	u16[block + 0x44] = dropin.om2.despawn_x
+	u16[block + 0x46] = dropin.om2.despawn_y
+	u8[block + 0x48] = dropin.rings2.valid ? 1 : 0
+	u32[block + 0x4c] = dropin.rings2.first
+	u32[block + 0x50] = dropin.rings2.last
+	u16[block + 0x54] = dropin.rings2.first_state
+	u16[block + 0x58] = dropin.view2.fg_y
+	u16[block + 0x5a] = dropin.view2.bg_y
+	u8[block + 0x5c] = dropin.view2.state_valid ? 1 : 0
+	u8[block + 0x5d] = dropin.view2.indoors ? 1 : 0
 }
 
 function void DropIn.loadViewState(u32 block)
@@ -67,6 +87,23 @@ function void DropIn.loadViewState(u32 block)
 	dropin.camera2_initialized = (u8[block + DropIn.VIEW_FLAGS] & 1) != 0
 	dropin.camera2_frozen = (u8[block + DropIn.VIEW_FLAGS] & 2) != 0
 	dropin.camera2_following = (u8[block + DropIn.VIEW_FLAGS] & 4) != 0
+	dropin.om2.valid = u8[block + 0x30] != 0
+	dropin.om2.addr_begin = u32[block + 0x34]
+	dropin.om2.addr_end = u32[block + 0x38]
+	dropin.om2.respawn_begin = u16[block + 0x3c]
+	dropin.om2.respawn_end = u16[block + 0x3e]
+	dropin.om2.areastart_x = u16[block + 0x40]
+	dropin.om2.areastart_y = u16[block + 0x42]
+	dropin.om2.despawn_x = u16[block + 0x44]
+	dropin.om2.despawn_y = u16[block + 0x46]
+	dropin.rings2.valid = u8[block + 0x48] != 0
+	dropin.rings2.first = u32[block + 0x4c]
+	dropin.rings2.last = u32[block + 0x50]
+	dropin.rings2.first_state = u16[block + 0x54]
+	dropin.view2.fg_y = u16[block + 0x58]
+	dropin.view2.bg_y = u16[block + 0x5a]
+	dropin.view2.state_valid = u8[block + 0x5c] != 0
+	dropin.view2.indoors = u8[block + 0x5d] != 0
 }
 
 // Loads the view of slot 2 or 3 in place of player 2's; "DropIn.leaveView" puts everything back
@@ -157,4 +194,56 @@ function u16 DropIn.viewCameraX(u8 slot)
 function u16 DropIn.viewCameraY(u8 slot)
 {
 	return slot == 1 ? camera.position.y.u16.player2 : u16[DropIn.viewBlock(slot) + DropIn.VIEW_POSITION + 4]
+}
+
+
+// --- Object windows: every view loads the level's objects around its own camera ---
+
+function bool DropIn.viewWindowValid(u8 slot)
+{
+	return slot == 1 ? dropin.om2.valid : u8[DropIn.viewBlock(slot) + 0x30] != 0
+}
+
+function u16 DropIn.viewDespawnX(u8 slot)
+{
+	return slot == 1 ? dropin.om2.despawn_x : u16[DropIn.viewBlock(slot) + 0x44]
+}
+
+function u16 DropIn.viewDespawnY(u8 slot)
+{
+	return slot == 1 ? dropin.om2.despawn_y : u16[DropIn.viewBlock(slot) + 0x46]
+}
+
+function u16 DropIn.viewBottom(u8 slot)
+{
+	return slot == 1 ? dropin.bottom2 : u16[DropIn.viewBlock(slot) + DropIn.VIEW_BOTTOM]
+}
+
+// Do the views of players 3 and 4 (and player 2's when three play) load their own objects right now?
+function bool DropIn.manyViewsActive()
+{
+	return dropin.views && DropIn.partyCount() > 2
+}
+
+// Forget everything a view knows about the level (when the views start, or after a restart): each one sets itself up again at its player
+function void DropIn.resetAllViews()
+{
+	DropIn.resetView2()
+	for (u8 slot = 2; slot < 4; ++slot)
+	{
+		u32 block = DropIn.viewBlock(slot)
+		for (u32 offset = 0; offset < 0x80; offset += 4)
+			u32[block + offset] = 0
+	}
+}
+
+// Once per frame: the views start from scratch whenever they are switched on
+global bool dropin.views_was
+function void DropIn.updateViewsSwitch()
+{
+	if (dropin.views != dropin.views_was)
+	{
+		dropin.views_was = dropin.views
+		DropIn.resetAllViews()
+	}
 }

@@ -138,15 +138,56 @@ function void DynamicObjectsLoading()
 	base.DynamicObjectsLoading()
 
 	// Only for levels that use the default dynamic object loading ("dynobjects.routine" is 4 then)
-	if (dropin.friend_view && dynobjects.routine == 4)
+	if (dynobjects.routine != 4)
+		return
+	if (dropin.friend_view)
+	{
 		DropIn.updateObjectWindow2()
+	}
+	else if (DropIn.manyViewsActive())
+	{
+		// Three or four players: every view has a window of its own
+		for (u8 slot = 1; slot < 4; ++slot)
+		{
+			if (DropIn.viewSlotPlayer(slot) == 0)
+				continue
+			if (slot >= 2)
+				DropIn.enterView(slot)
+			DropIn.updateObjectWindow2()
+			if (slot >= 2)
+				DropIn.leaveView(slot)
+		}
+	}
 }
 
 
-// Object update loop (copy of the original), where objects near player 2 use player 2's camera
+// Which view belongs to an object (0: the regular view of player 1)? Players use their own. Other objects use player 1's unless they are outside of its window
+// and inside the window of another view.
+function u8 DropIn.objectView(u32 object, u16 despawnX)
+{
+	if (object == DropIn.P1)
+		return 0
+	for (u8 slot = 1; slot < 4; ++slot)
+	{
+		if (object == DropIn.viewSlotPlayer(slot))
+			return slot
+	}
+	u16 objectX = u16[object + 0x10] & 0xff80
+	if (u16(objectX - despawnX) <= 0x280)
+		return 0
+	for (u8 slot = 1; slot < 4; ++slot)
+	{
+		if (DropIn.viewWindowValid(slot) && DropIn.viewSlotPlayer(slot) != 0 && u16(objectX - DropIn.viewDespawnX(slot)) <= 0x280)
+			return slot
+	}
+	return 0
+}
+
+// Object update loop (copy of the original), where each object uses the camera of the view that it belongs to
 function void updateGameObjectLoop()
 {
-	if (!dropin.friend_view || dynobjects.routine != 4 || !dropin.om2.valid)
+	bool windows = dropin.friend_view || DropIn.manyViewsActive()
+	if (!windows || dynobjects.routine != 4 || !dropin.om2.valid)
 	{
 		base.updateGameObjectLoop()
 		return
@@ -166,42 +207,32 @@ function void updateGameObjectLoop()
 		{
 			assert(isValidUpdateAddress(D0), "Invalid update routine address")
 
-			// Decide which camera this object belongs to
-			bool useCamera2 = false
-			if (A0 == DropIn.P2)
-			{
-				useCamera2 = true
-			}
-			else if (A0 != DropIn.P1)
-			{
-				u16 objectX = objA0.position.x.u16 & 0xff80
-				useCamera2 = (u16(objectX - despawnX) > 0x280 && u16(objectX - dropin.om2.despawn_x) <= 0x280)
-			}
+			u8 view = DropIn.objectView(A0, despawnX)
 
-			// Player 2 also uses its own level bottom border (that is where characters die when falling down)
-			bool isPlayer2 = (A0 == DropIn.P2)
+			// A view's player also uses that view's own level bottom border (that is where characters die when falling down)
+			bool isViewPlayer = (view != 0 && A0 == DropIn.viewSlotPlayer(view))
 			u16 bottom = move_area.bottom.current
 
-			if (useCamera2)
+			if (view != 0)
 			{
-				level.despawn_position.x = dropin.om2.despawn_x
-				level.despawn_position.y = dropin.om2.despawn_y
-				camera.position.x.u16 = camera.position.x.u16.player2
-				camera.position.y.u16 = camera.position.y.u16.player2
-				if (isPlayer2)
-					move_area.bottom.current = dropin.bottom2
+				level.despawn_position.x = DropIn.viewDespawnX(view)
+				level.despawn_position.y = DropIn.viewDespawnY(view)
+				camera.position.x.u16 = DropIn.viewCameraX(view)
+				camera.position.y.u16 = DropIn.viewCameraY(view)
+				if (isViewPlayer)
+					move_area.bottom.current = DropIn.viewBottom(view)
 			}
 
 			A1 = D0
 			call A1
 
-			if (useCamera2)
+			if (view != 0)
 			{
 				level.despawn_position.x = despawnX
 				level.despawn_position.y = despawnY
 				camera.position.x.u16 = cameraX
 				camera.position.y.u16 = cameraY
-				if (isPlayer2)
+				if (isViewPlayer)
 					move_area.bottom.current = bottom
 			}
 		}
